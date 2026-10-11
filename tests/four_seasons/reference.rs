@@ -12,53 +12,122 @@ pub trait IPlantFsmEventParams {
 
 /// Implement this trait to provide the behavior for `PlantFsm`.
 ///
-/// The state machine calls into your implementation at every meaningful transition boundary.
-/// There are four kinds of methods, distinguished by their signature:
+/// The behavior is split into one actions trait per state, reached through the accessors of this
+/// trait and, for substates, of their composite state. The actions of a state are:
 ///
-/// - **Transition actions** (`fn foo(&mut self, event: Self::XxxParams)`) — called during an
-///   event-triggered transition; the event payload is forwarded to you.
-/// - **Direct transition actions** (`fn foo(&mut self)`) — called during a guard-driven
-///   autonomous transition (no event payload).
 /// - **Enter / exit actions** (`fn foo(&mut self)`) — called when the machine enters or leaves
-///   a particular state.
-/// - **Guards** (`fn foo(&self, ...) -> bool`) — return `true` to allow a transition, `false`
-///   to block it.
+///   the state.
+/// - **Transition actions** (`fn foo(&mut self, event: P::XxxParams)`) — called during an
+///   event-triggered transition into the state (or an internal transition of the state); the
+///   event payload is forwarded to you.
+/// - **Direct transition actions** (`fn foo(&mut self)`) — called during a guard-driven
+///   autonomous transition into the state (no event payload).
+/// - **Guards** (`fn foo(&self, ...) -> bool`) — decide the transitions out of the state; return
+///   `true` to allow a transition, `false` to block it.
+///
+/// States without any of these get no actions trait, e.g. `Winter::Mild`. As every state has its
+/// own actions, each can carry its own, state dependent context. One type may also implement
+/// several actions traits and return itself from the accessors.
 ///
 /// Pass your implementation to [`start`] to start the machine.
-pub trait IPlantFsmActions: IPlantFsmEventParams {
-    /// Action triggered by the `TimeAdvances` event
-    fn start_blooming(&mut self, event: Self::TimeAdvancesParams);
-    /// Action triggered by the `TimeAdvances` event
-    fn ripen_fruit(&mut self, event: Self::TimeAdvancesParams);
-    /// Action triggered by the `TimeAdvances` event
-    fn drop_petals(&mut self, event: Self::TimeAdvancesParams);
-    /// Action triggered by the `TemperatureRises` event
-    fn spontaneous_combustion(&mut self, event: Self::TemperatureRisesParams);
-    /// Action on a direct transition
-    fn start_blizzard(&mut self);
-    /// Action run when entering `Summer::Scorching`
-    fn start_heat_wave(&mut self);
+pub trait IPlantFsmActions {
+    /// Parameter types of the events
+    type EventParams: IPlantFsmEventParams;
+    type WinterActions: IWinterActions<Self::EventParams>;
+    /// Actions of the `Winter` state
+    fn winter(&mut self) -> &mut Self::WinterActions;
+    type SpringActions: ISpringActions<Self::EventParams>;
+    /// Actions of the `Spring` state
+    fn spring(&mut self) -> &mut Self::SpringActions;
+    type SummerActions: ISummerActions<Self::EventParams>;
+    /// Actions of the `Summer` state
+    fn summer(&mut self) -> &mut Self::SummerActions;
+    type AutumnActions: IAutumnActions<Self::EventParams>;
+    /// Actions of the `Autumn` state
+    fn autumn(&mut self) -> &mut Self::AutumnActions;
+}
+
+/// Actions of the `Winter` state: its enter/exit actions, the actions of the transitions into it
+/// and the guards of the transitions out of it.
+pub trait IWinterActions<P: IPlantFsmEventParams> {
+    type WinterFreezingActions: IWinterFreezingActions<P>;
+    /// Actions of the `Winter::Freezing` state
+    fn freezing(&mut self) -> &mut Self::WinterFreezingActions;
+    type WinterArcticBlastActions: IWinterArcticBlastActions<P>;
+    /// Actions of the `Winter::ArcticBlast` state
+    fn arctic_blast(&mut self) -> &mut Self::WinterArcticBlastActions;
     /// Action run when entering `Winter`
     fn winter_is_coming(&mut self);
-    /// Action run when exiting `Summer::Scorching`
-    fn end_heat_wave(&mut self);
+    /// Action triggered by the `TimeAdvances` event
+    fn drop_petals(&mut self, event: P::TimeAdvancesParams);
     /// Guard for transitions triggered by the `TimeAdvances` event
-    fn enough_time_passed(&self, event: &Self::TimeAdvancesParams) -> bool;
+    fn enough_time_passed(&self, event: &P::TimeAdvancesParams) -> bool;
+}
+
+/// Actions of the `Winter::Freezing` state: its enter/exit actions, the actions of the transitions
+/// into it and the guards of the transitions out of it.
+pub trait IWinterFreezingActions<P: IPlantFsmEventParams> {
     /// Guard for direct transitions
     fn has_very_cold_weather(&self) -> bool;
 }
 
-type NoEventData = ();
-
-enum PlantFsmEvent<T: IPlantFsmActions> {
-    TemperatureRises(T::TemperatureRisesParams),
-    TemperatureDrops(T::TemperatureDropsParams),
-    TimeAdvances(T::TimeAdvancesParams),
+/// Actions of the `Winter::ArcticBlast` state: its enter/exit actions, the actions of the
+/// transitions into it and the guards of the transitions out of it.
+pub trait IWinterArcticBlastActions<P: IPlantFsmEventParams> {
+    /// Action on a direct transition
+    fn start_blizzard(&mut self);
 }
 
-impl<A> std::fmt::Display for PlantFsmEvent<A>
+/// Actions of the `Spring` state: its enter/exit actions, the actions of the transitions into it
+/// and the guards of the transitions out of it.
+pub trait ISpringActions<P: IPlantFsmEventParams> {
+    /// Guard for transitions triggered by the `TimeAdvances` event
+    fn enough_time_passed(&self, event: &P::TimeAdvancesParams) -> bool;
+}
+
+/// Actions of the `Summer` state: its enter/exit actions, the actions of the transitions into it
+/// and the guards of the transitions out of it.
+pub trait ISummerActions<P: IPlantFsmEventParams> {
+    type SummerScorchingActions: ISummerScorchingActions<P>;
+    /// Actions of the `Summer::Scorching` state
+    fn scorching(&mut self) -> &mut Self::SummerScorchingActions;
+    /// Action triggered by the `TimeAdvances` event
+    fn start_blooming(&mut self, event: P::TimeAdvancesParams);
+    /// Guard for transitions triggered by the `TimeAdvances` event
+    fn enough_time_passed(&self, event: &P::TimeAdvancesParams) -> bool;
+}
+
+/// Actions of the `Summer::Scorching` state: its enter/exit actions, the actions of the
+/// transitions into it and the guards of the transitions out of it.
+pub trait ISummerScorchingActions<P: IPlantFsmEventParams> {
+    /// Action triggered by the `TemperatureRises` event
+    fn spontaneous_combustion(&mut self, event: P::TemperatureRisesParams);
+    /// Action run when entering `Summer::Scorching`
+    fn start_heat_wave(&mut self);
+    /// Action run when exiting `Summer::Scorching`
+    fn end_heat_wave(&mut self);
+}
+
+/// Actions of the `Autumn` state: its enter/exit actions, the actions of the transitions into it
+/// and the guards of the transitions out of it.
+pub trait IAutumnActions<P: IPlantFsmEventParams> {
+    /// Action triggered by the `TimeAdvances` event
+    fn ripen_fruit(&mut self, event: P::TimeAdvancesParams);
+    /// Guard for transitions triggered by the `TimeAdvances` event
+    fn enough_time_passed(&self, event: &P::TimeAdvancesParams) -> bool;
+}
+
+type NoEventData = ();
+
+enum PlantFsmEvent<P: IPlantFsmEventParams> {
+    TemperatureRises(P::TemperatureRisesParams),
+    TemperatureDrops(P::TemperatureDropsParams),
+    TimeAdvances(P::TimeAdvancesParams),
+}
+
+impl<P> std::fmt::Display for PlantFsmEvent<P>
 where
-    A: IPlantFsmActions,
+    P: IPlantFsmEventParams,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = match self {
@@ -115,13 +184,13 @@ impl std::fmt::Display for PlantFsmState {
     }
 }
 
-#[derive(Copy)]
 struct RealState<T: IPlantFsmActions> {
     id: PlantFsmState,
     // Transition based on an event, depending on the state
     // Returns Some for external and self transitions (a real target or a pseudo-state)
     // Internal transitions will return None, same if the event is ignored
-    transition: fn(event: PlantFsmEvent<T>, actions: &mut T) -> Option<PlantFsmStateNode<T>>,
+    transition:
+        fn(event: PlantFsmEvent<T::EventParams>, actions: &mut T) -> Option<PlantFsmStateNode<T>>,
     // Direct transitions, not based on an event
     direct_transition: fn(actions: &mut T) -> Option<PlantFsmStateNode<T>>,
     // state to enter when transitioned to, if there are no substates this is Self
@@ -131,9 +200,12 @@ struct RealState<T: IPlantFsmActions> {
     // exit action, composite states check for internal transitions
     exit: fn(actions: &mut T, to: &PlantFsmStateNode<T>),
     // check if event would be deferred, only generated if the FSM contains deferred events
-    defer_event: fn(event: &PlantFsmEvent<T>) -> bool,
+    defer_event: fn(event: &PlantFsmEvent<T::EventParams>) -> bool,
 }
 
+// Copy/Clone are implemented by hand: deriving them would require `T` (and its event params) to be
+// Copy/Clone, although only fn pointers are stored
+impl<T: IPlantFsmActions> Copy for RealState<T> {}
 impl<T: IPlantFsmActions> Clone for RealState<T> {
     fn clone(&self) -> Self {
         Self {
@@ -207,7 +279,7 @@ where
         }
     }
 
-    fn defer_event(&self, event: &PlantFsmEvent<A>) -> bool {
+    fn defer_event(&self, event: &PlantFsmEvent<A::EventParams>) -> bool {
         match self {
             Self::Real(real_state) => (real_state.defer_event)(event),
             Self::Initial { .. } => false,
@@ -215,7 +287,7 @@ where
         }
     }
 
-    fn transition(&self, event: PlantFsmEvent<A>, actions: &mut A) -> Option<Self> {
+    fn transition(&self, event: PlantFsmEvent<A::EventParams>, actions: &mut A) -> Option<Self> {
         match self {
             Self::Real(real) => (real.transition)(event, actions),
             Self::Initial { .. } => None,
@@ -258,7 +330,9 @@ where
         RealState::<T> {
             id: PlantFsmState::Winter,
             transition: |event, actions| match event {
-                PlantFsmEvent::TimeAdvances(params) if actions.enough_time_passed(&params) => {
+                PlantFsmEvent::TimeAdvances(params)
+                    if actions.winter().enough_time_passed(&params) =>
+                {
                     Some(Self::spring())
                 }
                 _ => None,
@@ -276,7 +350,7 @@ where
                 ) {
                     return;
                 }
-                actions.winter_is_coming();
+                actions.winter().winter_is_coming();
             },
             exit: |_actions, _to| {},
             defer_event: |_event| false,
@@ -293,8 +367,8 @@ where
                 _ => Self::winter().transition(event, actions),
             },
             direct_transition: |action| {
-                if action.has_very_cold_weather() {
-                    action.start_blizzard();
+                if action.winter().freezing().has_very_cold_weather() {
+                    action.winter().arctic_blast().start_blizzard();
                     Some(Self::winter_arctic_blast())
                 } else {
                     None
@@ -341,8 +415,10 @@ where
         RealState::<T> {
             id: PlantFsmState::Spring,
             transition: |event, actions| match event {
-                PlantFsmEvent::TimeAdvances(params) if actions.enough_time_passed(&params) => {
-                    actions.start_blooming(params);
+                PlantFsmEvent::TimeAdvances(params)
+                    if actions.spring().enough_time_passed(&params) =>
+                {
+                    actions.summer().start_blooming(params);
                     Some(Self::summer())
                 }
                 _ => None,
@@ -392,8 +468,10 @@ where
         RealState::<T> {
             id: PlantFsmState::Summer,
             transition: |event, actions| match event {
-                PlantFsmEvent::TimeAdvances(params) if actions.enough_time_passed(&params) => {
-                    actions.ripen_fruit(params);
+                PlantFsmEvent::TimeAdvances(params)
+                    if actions.summer().enough_time_passed(&params) =>
+                {
+                    actions.autumn().ripen_fruit(params);
                     Some(Self::autumn())
                 }
                 _ => None,
@@ -429,15 +507,15 @@ where
             transition: |event, actions| match event {
                 PlantFsmEvent::TemperatureDrops(_) => Some(Self::summer_balmy()),
                 PlantFsmEvent::TemperatureRises(params) => {
-                    actions.spontaneous_combustion(params);
+                    actions.summer().scorching().spontaneous_combustion(params);
                     None
                 }
                 _ => Self::summer().transition(event, actions),
             },
             direct_transition: |_action| None,
             enter_state: Self::summer_scorching,
-            enter: |actions, _from| actions.start_heat_wave(),
-            exit: |actions, _to| actions.end_heat_wave(),
+            enter: |actions, _from| actions.summer().scorching().start_heat_wave(),
+            exit: |actions, _to| actions.summer().scorching().end_heat_wave(),
             defer_event: |_event| false,
         }
         .into()
@@ -447,8 +525,10 @@ where
         RealState::<T> {
             id: PlantFsmState::Autumn,
             transition: |event, actions| match event {
-                PlantFsmEvent::TimeAdvances(params) if actions.enough_time_passed(&params) => {
-                    actions.drop_petals(params);
+                PlantFsmEvent::TimeAdvances(params)
+                    if actions.autumn().enough_time_passed(&params) =>
+                {
+                    actions.winter().drop_petals(params);
                     Some(Self::winter())
                 }
                 _ => None,
@@ -499,7 +579,7 @@ struct PlantFsmImpl<A: IPlantFsmActions> {
     actions: A,
     current_state: PlantFsmStateNode<A>,
     // This member is only generated when the FSM contains deferred events
-    deferred_events: std::collections::VecDeque<PlantFsmEvent<A>>,
+    deferred_events: std::collections::VecDeque<PlantFsmEvent<A::EventParams>>,
 }
 
 impl<A> PlantFsmImpl<A>
@@ -517,7 +597,7 @@ where
         fsm
     }
 
-    fn run_event_loop(&mut self, event: PlantFsmEvent<A>) {
+    fn run_event_loop(&mut self, event: PlantFsmEvent<A::EventParams>) {
         let pending = std::mem::take(&mut self.deferred_events);
 
         std::iter::once(event).chain(pending).for_each(|event| {
@@ -525,7 +605,7 @@ where
         });
     }
 
-    fn process_event(&mut self, event: PlantFsmEvent<A>) {
+    fn process_event(&mut self, event: PlantFsmEvent<A::EventParams>) {
         let Some(event) = self.try_defer_event(event) else {
             return;
         };
@@ -534,7 +614,10 @@ where
         }
     }
 
-    fn try_defer_event(&mut self, event: PlantFsmEvent<A>) -> Option<PlantFsmEvent<A>> {
+    fn try_defer_event(
+        &mut self,
+        event: PlantFsmEvent<A::EventParams>,
+    ) -> Option<PlantFsmEvent<A::EventParams>> {
         if self.current_state.defer_event(&event) {
             debug!("PlantFsm: {} deferring event {}", self.current_state, event);
             self.deferred_events.push_back(event);
@@ -544,7 +627,7 @@ where
         }
     }
 
-    fn try_event_based_transition(&mut self, event: PlantFsmEvent<A>) -> bool {
+    fn try_event_based_transition(&mut self, event: PlantFsmEvent<A::EventParams>) -> bool {
         let event_name = format!("{}", event);
         if let Some(transition_state) = self.current_state.transition(event, &mut self.actions) {
             let enter_state = transition_state.resolve_enter_state();
@@ -596,7 +679,7 @@ where
     /// Triggers a `TemperatureRises` event
     pub fn temperature_rises(
         &mut self,
-        params: <A as IPlantFsmEventParams>::TemperatureRisesParams,
+        params: <A::EventParams as IPlantFsmEventParams>::TemperatureRisesParams,
     ) {
         self.0
             .run_event_loop(PlantFsmEvent::TemperatureRises(params));
@@ -605,14 +688,17 @@ where
     /// Triggers a `TemperatureDrops` event
     pub fn temperature_drops(
         &mut self,
-        params: <A as IPlantFsmEventParams>::TemperatureDropsParams,
+        params: <A::EventParams as IPlantFsmEventParams>::TemperatureDropsParams,
     ) {
         self.0
             .run_event_loop(PlantFsmEvent::TemperatureDrops(params));
     }
 
     /// Triggers a `TimeAdvances` event
-    pub fn time_advances(&mut self, params: <A as IPlantFsmEventParams>::TimeAdvancesParams) {
+    pub fn time_advances(
+        &mut self,
+        params: <A::EventParams as IPlantFsmEventParams>::TimeAdvancesParams,
+    ) {
         self.0.run_event_loop(PlantFsmEvent::TimeAdvances(params));
     }
 }
@@ -621,39 +707,146 @@ where
 mod test {
     use mockall::{mock, predicate};
 
-    use super::{IPlantFsmActions, IPlantFsmEventParams, NoEventData};
+    use super::{
+        IAutumnActions, IPlantFsmActions, IPlantFsmEventParams, ISpringActions, ISummerActions,
+        ISummerScorchingActions, IWinterActions, IWinterArcticBlastActions, IWinterFreezingActions,
+        NoEventData,
+    };
 
-    mock! {
-        PlantFsmActions {}
-        impl IPlantFsmActions for PlantFsmActions {
-            fn start_blooming(&mut self, event: <MockPlantFsmActions as IPlantFsmEventParams>::TimeAdvancesParams);
-            fn ripen_fruit(&mut self, event: <MockPlantFsmActions as IPlantFsmEventParams>::TimeAdvancesParams);
-            fn drop_petals(&mut self, event: <MockPlantFsmActions as IPlantFsmEventParams>::TimeAdvancesParams);
-            fn spontaneous_combustion(&mut self, event: <MockPlantFsmActions as IPlantFsmEventParams>::TemperatureRisesParams);
-            fn start_blizzard(&mut self);
-
-            fn start_heat_wave(&mut self);
-            fn winter_is_coming(&mut self);
-
-            fn end_heat_wave(&mut self);
-
-            fn enough_time_passed(
-                &self,
-                event: &<MockPlantFsmActions as IPlantFsmEventParams>::TimeAdvancesParams,
-            ) -> bool;
-            fn has_very_cold_weather(&self) -> bool;
-        }
-    }
-
-    impl IPlantFsmEventParams for MockPlantFsmActions {
+    struct Params;
+    impl IPlantFsmEventParams for Params {
         type TemperatureRisesParams = NoEventData;
         type TemperatureDropsParams = NoEventData;
         type TimeAdvancesParams = u32;
     }
 
-    fn setup() -> MockPlantFsmActions {
+    // Composite state actions are structs holding a mock for their own actions plus their substates
+    mock! {
+        Winter {
+            fn winter_is_coming(&mut self);
+            fn drop_petals(&mut self, event: u32);
+            fn enough_time_passed(&self, event: &u32) -> bool;
+        }
+    }
+    mock! {
+        WinterFreezingActions {}
+        impl IWinterFreezingActions<Params> for WinterFreezingActions {
+            fn has_very_cold_weather(&self) -> bool;
+        }
+    }
+    mock! {
+        WinterArcticBlastActions {}
+        impl IWinterArcticBlastActions<Params> for WinterArcticBlastActions {
+            fn start_blizzard(&mut self);
+        }
+    }
+    mock! {
+        SpringActions {}
+        impl ISpringActions<Params> for SpringActions {
+            fn enough_time_passed(&self, event: &u32) -> bool;
+        }
+    }
+    mock! {
+        Summer {
+            fn start_blooming(&mut self, event: u32);
+            fn enough_time_passed(&self, event: &u32) -> bool;
+        }
+    }
+    mock! {
+        SummerScorchingActions {}
+        impl ISummerScorchingActions<Params> for SummerScorchingActions {
+            fn spontaneous_combustion(&mut self, event: NoEventData);
+            fn start_heat_wave(&mut self);
+            fn end_heat_wave(&mut self);
+        }
+    }
+    mock! {
+        AutumnActions {}
+        impl IAutumnActions<Params> for AutumnActions {
+            fn ripen_fruit(&mut self, event: u32);
+            fn enough_time_passed(&self, event: &u32) -> bool;
+        }
+    }
+
+    #[derive(Default)]
+    struct WinterActions {
+        own: MockWinter,
+        freezing: MockWinterFreezingActions,
+        arctic_blast: MockWinterArcticBlastActions,
+    }
+
+    impl IWinterActions<Params> for WinterActions {
+        type WinterFreezingActions = MockWinterFreezingActions;
+        fn freezing(&mut self) -> &mut Self::WinterFreezingActions {
+            &mut self.freezing
+        }
+        type WinterArcticBlastActions = MockWinterArcticBlastActions;
+        fn arctic_blast(&mut self) -> &mut Self::WinterArcticBlastActions {
+            &mut self.arctic_blast
+        }
+        fn winter_is_coming(&mut self) {
+            self.own.winter_is_coming()
+        }
+        fn drop_petals(&mut self, event: u32) {
+            self.own.drop_petals(event)
+        }
+        fn enough_time_passed(&self, event: &u32) -> bool {
+            self.own.enough_time_passed(event)
+        }
+    }
+
+    #[derive(Default)]
+    struct SummerActions {
+        own: MockSummer,
+        scorching: MockSummerScorchingActions,
+    }
+
+    impl ISummerActions<Params> for SummerActions {
+        type SummerScorchingActions = MockSummerScorchingActions;
+        fn scorching(&mut self) -> &mut Self::SummerScorchingActions {
+            &mut self.scorching
+        }
+        fn start_blooming(&mut self, event: u32) {
+            self.own.start_blooming(event)
+        }
+        fn enough_time_passed(&self, event: &u32) -> bool {
+            self.own.enough_time_passed(event)
+        }
+    }
+
+    // Root object holding the actions of each state
+    #[derive(Default)]
+    struct Actions {
+        winter: WinterActions,
+        spring: MockSpringActions,
+        summer: SummerActions,
+        autumn: MockAutumnActions,
+    }
+
+    impl IPlantFsmActions for Actions {
+        type EventParams = Params;
+        type WinterActions = WinterActions;
+        type SpringActions = MockSpringActions;
+        type SummerActions = SummerActions;
+        type AutumnActions = MockAutumnActions;
+
+        fn winter(&mut self) -> &mut Self::WinterActions {
+            &mut self.winter
+        }
+        fn spring(&mut self) -> &mut Self::SpringActions {
+            &mut self.spring
+        }
+        fn summer(&mut self) -> &mut Self::SummerActions {
+            &mut self.summer
+        }
+        fn autumn(&mut self) -> &mut Self::AutumnActions {
+            &mut self.autumn
+        }
+    }
+
+    fn setup() -> Actions {
         let _ = stderrlog::new().verbosity(log::Level::Debug).init();
-        MockPlantFsmActions::new()
+        Actions::default()
     }
 
     #[test]
@@ -661,21 +854,60 @@ mod test {
         let time = 42;
         let mut actions = setup();
 
+        // Each guard is asked by the state being left
         actions
+            .spring
             .expect_enough_time_passed()
-            .returning(|_| true)
-            .times(4);
+            .return_const(true)
+            .times(1);
+        actions
+            .summer
+            .own
+            .expect_enough_time_passed()
+            .return_const(true)
+            .times(1);
+        actions
+            .autumn
+            .expect_enough_time_passed()
+            .return_const(true)
+            .times(1);
+        actions
+            .winter
+            .own
+            .expect_enough_time_passed()
+            .return_const(true)
+            .times(1);
 
         actions
+            .summer
+            .own
             .expect_start_blooming()
             .returning(|_| ())
             .with(predicate::eq(time))
             .times(1);
-        actions.expect_ripen_fruit().returning(|_| ()).times(1);
-        actions.expect_drop_petals().returning(|_| ()).times(1);
+        actions
+            .autumn
+            .expect_ripen_fruit()
+            .returning(|_| ())
+            .times(1);
+        actions
+            .winter
+            .own
+            .expect_drop_petals()
+            .returning(|_| ())
+            .times(1);
         // Called twice: once on init (entering Winter::Freezing), once when returning from Autumn
-        actions.expect_winter_is_coming().returning(|| ()).times(2);
-        actions.expect_has_very_cold_weather().returning(|| false);
+        actions
+            .winter
+            .own
+            .expect_winter_is_coming()
+            .returning(|| ())
+            .times(2);
+        actions
+            .winter
+            .freezing
+            .expect_has_very_cold_weather()
+            .return_const(false);
 
         let mut fsm = super::start(actions);
         fsm.temperature_rises(());
@@ -692,25 +924,43 @@ mod test {
 
         // Enter ArcticBlast: cold weather guard triggers direct transition
         actions
+            .winter
+            .freezing
             .expect_has_very_cold_weather()
-            .returning(|| true)
+            .return_const(true)
             .times(1);
-        actions.expect_start_blizzard().returning(|| ()).times(1);
-        actions.expect_winter_is_coming().returning(|| ()).times(1);
-
-        // TimeAdvances will trigger Winter→Spring (guard passes)
         actions
+            .winter
+            .arctic_blast
+            .expect_start_blizzard()
+            .returning(|| ())
+            .times(1);
+        actions
+            .winter
+            .own
+            .expect_winter_is_coming()
+            .returning(|| ())
+            .times(1);
+
+        // TimeAdvances will trigger Winter→Spring (Winter's guard passes)
+        actions
+            .winter
+            .own
             .expect_enough_time_passed()
-            .returning(|_| true)
+            .return_const(true)
             .times(1);
 
         // No other actions expected
-        actions.expect_start_blooming().never();
-        actions.expect_ripen_fruit().never();
-        actions.expect_drop_petals().never();
-        actions.expect_spontaneous_combustion().never();
-        actions.expect_start_heat_wave().never();
-        actions.expect_end_heat_wave().never();
+        actions.summer.own.expect_start_blooming().never();
+        actions.autumn.expect_ripen_fruit().never();
+        actions.winter.own.expect_drop_petals().never();
+        actions
+            .summer
+            .scorching
+            .expect_spontaneous_combustion()
+            .never();
+        actions.summer.scorching.expect_start_heat_wave().never();
+        actions.summer.scorching.expect_end_heat_wave().never();
 
         let mut fsm = super::start(actions);
         assert_eq!(
@@ -750,16 +1000,47 @@ mod test {
         let time = 42;
         let mut actions = setup();
         actions
+            .winter
+            .own
             .expect_enough_time_passed()
-            .returning(|_| true)
-            .times(2);
+            .return_const(true)
+            .times(1);
+        actions
+            .spring
+            .expect_enough_time_passed()
+            .return_const(true)
+            .times(1);
 
         // Called once on init (entering Winter::Freezing)
-        actions.expect_winter_is_coming().returning(|| ()).times(1);
-        actions.expect_has_very_cold_weather().returning(|| false);
-        actions.expect_start_blooming().returning(|_| ()).times(1);
-        actions.expect_start_heat_wave().returning(|| ()).times(1);
-        actions.expect_end_heat_wave().returning(|| ()).times(1);
+        actions
+            .winter
+            .own
+            .expect_winter_is_coming()
+            .returning(|| ())
+            .times(1);
+        actions
+            .winter
+            .freezing
+            .expect_has_very_cold_weather()
+            .return_const(false);
+        actions
+            .summer
+            .own
+            .expect_start_blooming()
+            .returning(|_| ())
+            .times(1);
+        actions
+            .summer
+            .scorching
+            .expect_start_heat_wave()
+            .returning(|| ())
+            .times(1);
+        actions
+            .summer
+            .scorching
+            .expect_end_heat_wave()
+            .returning(|| ())
+            .times(1);
 
         let mut fsm = super::start(actions);
         // To Summer
