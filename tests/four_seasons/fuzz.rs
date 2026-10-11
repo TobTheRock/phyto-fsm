@@ -103,59 +103,115 @@ impl GeneratedRecorder {
     }
 }
 
+// One recorder implements every state actions trait: each accessor hands back the recorder itself
 macro_rules! impl_recorder {
-    ($event_params:path, $actions:path, $recorder:ident) => {
-        impl $event_params for $recorder {
-            type TemperatureRisesParams = ();
-            type TemperatureDropsParams = ();
-            type TimeAdvancesParams = ();
-        }
+    ($($module:ident)::+, $recorder:ident) => {
+        const _: () = {
+            use $($module)::+::*;
 
-        impl $actions for $recorder {
-            fn start_blooming(&mut self, _event: ()) {
-                self.0.record("start_blooming");
+            impl IPlantFsmEventParams for $recorder {
+                type TemperatureRisesParams = ();
+                type TemperatureDropsParams = ();
+                type TimeAdvancesParams = ();
             }
-            fn ripen_fruit(&mut self, _event: ()) {
-                self.0.record("ripen_fruit");
+
+            impl IPlantFsmActions for $recorder {
+                type EventParams = Self;
+                type WinterActions = Self;
+                type SpringActions = Self;
+                type SummerActions = Self;
+                type AutumnActions = Self;
+                fn winter(&mut self) -> &mut Self {
+                    self
+                }
+                fn spring(&mut self) -> &mut Self {
+                    self
+                }
+                fn summer(&mut self) -> &mut Self {
+                    self
+                }
+                fn autumn(&mut self) -> &mut Self {
+                    self
+                }
             }
-            fn drop_petals(&mut self, _event: ()) {
-                self.0.record("drop_petals");
+
+            impl IWinterActions<Self> for $recorder {
+                type WinterFreezingActions = Self;
+                fn freezing(&mut self) -> &mut Self {
+                    self
+                }
+                type WinterArcticBlastActions = Self;
+                fn arctic_blast(&mut self) -> &mut Self {
+                    self
+                }
+                fn winter_is_coming(&mut self) {
+                    self.0.record("winter_is_coming");
+                }
+                fn drop_petals(&mut self, _event: ()) {
+                    self.0.record("drop_petals");
+                }
+                fn enough_time_passed(&self, _event: &()) -> bool {
+                    self.0.next_guard()
+                }
             }
-            fn spontaneous_combustion(&mut self, _event: ()) {
-                self.0.record("spontaneous_combustion");
+
+            impl IWinterArcticBlastActions<Self> for $recorder {
+                fn start_blizzard(&mut self) {
+                    self.0.record("start_blizzard");
+                }
             }
-            fn start_blizzard(&mut self) {
-                self.0.record("start_blizzard");
+
+            impl IWinterFreezingActions<Self> for $recorder {
+                fn has_very_cold_weather(&self) -> bool {
+                    self.0.next_guard()
+                }
             }
-            fn start_heat_wave(&mut self) {
-                self.0.record("start_heat_wave");
+
+            impl ISpringActions<Self> for $recorder {
+                fn enough_time_passed(&self, _event: &()) -> bool {
+                    self.0.next_guard()
+                }
             }
-            fn winter_is_coming(&mut self) {
-                self.0.record("winter_is_coming");
+
+            impl ISummerActions<Self> for $recorder {
+                type SummerScorchingActions = Self;
+                fn scorching(&mut self) -> &mut Self {
+                    self
+                }
+                fn start_blooming(&mut self, _event: ()) {
+                    self.0.record("start_blooming");
+                }
+                fn enough_time_passed(&self, _event: &()) -> bool {
+                    self.0.next_guard()
+                }
             }
-            fn end_heat_wave(&mut self) {
-                self.0.record("end_heat_wave");
+
+            impl ISummerScorchingActions<Self> for $recorder {
+                fn spontaneous_combustion(&mut self, _event: ()) {
+                    self.0.record("spontaneous_combustion");
+                }
+                fn start_heat_wave(&mut self) {
+                    self.0.record("start_heat_wave");
+                }
+                fn end_heat_wave(&mut self) {
+                    self.0.record("end_heat_wave");
+                }
             }
-            fn enough_time_passed(&self, _event: &()) -> bool {
-                self.0.next_guard()
+
+            impl IAutumnActions<Self> for $recorder {
+                fn ripen_fruit(&mut self, _event: ()) {
+                    self.0.record("ripen_fruit");
+                }
+                fn enough_time_passed(&self, _event: &()) -> bool {
+                    self.0.next_guard()
+                }
             }
-            fn has_very_cold_weather(&self) -> bool {
-                self.0.next_guard()
-            }
-        }
+        };
     };
 }
 
-impl_recorder!(
-    super::reference::IPlantFsmEventParams,
-    super::reference::IPlantFsmActions,
-    ReferenceRecorder
-);
-impl_recorder!(
-    super::plant_fsm::IPlantFsmEventParams,
-    super::plant_fsm::IPlantFsmActions,
-    GeneratedRecorder
-);
+impl_recorder!(super::reference, ReferenceRecorder);
+impl_recorder!(super::plant_fsm, GeneratedRecorder);
 
 #[derive(Debug, Clone)]
 enum FuzzEvent {
