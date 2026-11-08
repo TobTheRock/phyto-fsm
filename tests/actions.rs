@@ -5,19 +5,34 @@ generate_fsm!(
 );
 
 use mockall::{mock, predicate};
-use test_fsm::{ITestFsmActions, ITestFsmEventParams};
+use test_fsm::{IStateAActions, IStateBActions, ITestFsmActions, ITestFsmEventParams};
 
 mock! {
     TestFsmActions {}
-    impl ITestFsmActions for TestFsmActions {
-        fn handle_go_to_b(&mut self, event: <MockTestFsmActions as ITestFsmEventParams>::GoToBParams);
-        fn handle_go_to_a(&mut self, event: <MockTestFsmActions as ITestFsmEventParams>::GoToAParams);
+    impl IStateBActions<MockTestFsmActions> for TestFsmActions {
+        fn handle_go_to_b(&mut self, event: ());
+    }
+    impl IStateAActions<MockTestFsmActions> for TestFsmActions {
+        fn handle_go_to_a(&mut self, event: i32);
     }
 }
 
 impl ITestFsmEventParams for MockTestFsmActions {
     type GoToBParams = ();
     type GoToAParams = i32;
+}
+
+// The mock implements every state actions trait
+impl ITestFsmActions for MockTestFsmActions {
+    type EventParams = Self;
+    type StateAActions = Self;
+    type StateBActions = Self;
+    fn state_a(&mut self) -> &mut Self {
+        self
+    }
+    fn state_b(&mut self) -> &mut Self {
+        self
+    }
 }
 
 #[test]

@@ -9,11 +9,14 @@ generate_fsm!(
 );
 
 use mockall::mock;
-use submachine::{ISubmachineActions, ISubmachineEventParams};
+use submachine::{
+    IActiveActions, IActiveWorkingActions, IActiveWorkingCompleteActions, ISubmachineActions,
+    ISubmachineEventParams,
+};
 
 mock! {
     SubmachineActions {}
-    impl ISubmachineActions for SubmachineActions {
+    impl IActiveWorkingCompleteActions<MockSubmachineActions> for SubmachineActions {
         fn handle_finish(&mut self, event: <MockSubmachineActions as ISubmachineEventParams>::FinishParams);
     }
 }
@@ -22,6 +25,29 @@ impl ISubmachineEventParams for MockSubmachineActions {
     type StartParams = ();
     type StopParams = ();
     type FinishParams = ();
+}
+
+impl IActiveWorkingActions<MockSubmachineActions> for MockSubmachineActions {
+    type ActiveWorkingCompleteActions = Self;
+    fn complete(&mut self) -> &mut Self {
+        self
+    }
+}
+
+impl IActiveActions<MockSubmachineActions> for MockSubmachineActions {
+    type ActiveWorkingActions = Self;
+    fn working(&mut self) -> &mut Self {
+        self
+    }
+}
+
+// The mock implements every state actions trait, down through the inlined Worker/Task submachines
+impl ISubmachineActions for MockSubmachineActions {
+    type EventParams = Self;
+    type ActiveActions = Self;
+    fn active(&mut self) -> &mut Self {
+        self
+    }
 }
 
 #[test]

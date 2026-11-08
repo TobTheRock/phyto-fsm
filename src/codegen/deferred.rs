@@ -4,7 +4,6 @@ use super::ident;
 
 pub struct DeferredEventsCodegen {
     pub state_field: proc_macro2::TokenStream,
-    pub state_clone_field: proc_macro2::TokenStream,
     pub fsm_field: proc_macro2::TokenStream,
     pub fsm_init_field: proc_macro2::TokenStream,
     pub entry_method: proc_macro2::Ident,
@@ -26,12 +25,11 @@ impl DeferredEventsCodegen {
         let event_enum = &idents.event_enum;
         Self {
             state_field: quote::quote! {},
-            state_clone_field: quote::quote! {},
             fsm_field: quote::quote! {},
             fsm_init_field: quote::quote! {},
             entry_method: quote::format_ident!("trigger_event"),
             entry_point: quote::quote! {
-                fn trigger_event(&mut self, event: #event_enum<A>) {
+                fn trigger_event(&mut self, event: #event_enum<A::EventParams>) {
                     self.try_event_based_transition(event);
                     self.try_direct_transition();
                 }
@@ -43,13 +41,12 @@ impl DeferredEventsCodegen {
     fn enabled(idents: &ident::Idents) -> Self {
         let event_enum = &idents.event_enum;
         Self {
-            state_field: quote::quote! { defer_event: fn(event: &#event_enum<A>) -> bool, },
-            state_clone_field: quote::quote! { defer_event: self.defer_event, },
-            fsm_field: quote::quote! { deferred_events: std::collections::VecDeque<#event_enum<A>>, },
+            state_field: quote::quote! { defer_event: fn(event: &#event_enum<A::EventParams>) -> bool, },
+            fsm_field: quote::quote! { deferred_events: std::collections::VecDeque<#event_enum<A::EventParams>>, },
             fsm_init_field: quote::quote! { deferred_events: std::collections::VecDeque::new(), },
             entry_method: quote::format_ident!("run_event_loop"),
             entry_point: quote::quote! {
-                fn run_event_loop(&mut self, event: #event_enum<A>) {
+                fn run_event_loop(&mut self, event: #event_enum<A::EventParams>) {
                     let pending = std::mem::take(&mut self.deferred_events);
                     std::iter::once(event)
                         .chain(pending.into_iter())
@@ -58,7 +55,7 @@ impl DeferredEventsCodegen {
                         });
                 }
 
-                fn process_event(&mut self, event: #event_enum<A>) {
+                fn process_event(&mut self, event: #event_enum<A::EventParams>) {
                     let Some(event) = self.try_defer_event(event) else {
                         return;
                     };
@@ -67,7 +64,7 @@ impl DeferredEventsCodegen {
                     }
                 }
 
-                fn try_defer_event(&mut self, event: #event_enum<A>) -> Option<#event_enum<A>> {
+                fn try_defer_event(&mut self, event: #event_enum<A::EventParams>) -> Option<#event_enum<A::EventParams>> {
                     if self.current_state.defer_event(&event) {
                         self.deferred_events.push_back(event);
                         None
@@ -89,7 +86,7 @@ impl DeferredEventsCodegen {
             None => return quote::quote! {},
         };
         quote::quote! {
-            fn defer_event(&self, event: &#event_enum<A>) -> bool {
+            fn defer_event(&self, event: &#event_enum<A::EventParams>) -> bool {
                 match self {
                     #state_node::Real(real) => (real.defer_event)(event),
                     #state_node::Initial { .. } => false,

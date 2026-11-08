@@ -4,19 +4,33 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use test_fsm::{ITestFsmActions, ITestFsmEventParams};
+use test_fsm::{IStateAActions, IStateBActions, ITestFsmActions, ITestFsmEventParams};
 
 struct ActionsWithClonableData;
 impl ITestFsmEventParams for ActionsWithClonableData {
     type GoToBParams = String;
     type GoToAParams = Vec<i32>;
 }
-impl ITestFsmActions for ActionsWithClonableData {
+impl IStateBActions<ActionsWithClonableData> for ActionsWithClonableData {
     fn handle_go_to_b(&mut self, event: String) {
         println!("Action1 called with event data: {}", event);
     }
+}
+impl IStateAActions<ActionsWithClonableData> for ActionsWithClonableData {
     fn handle_go_to_a(&mut self, event: Vec<i32>) {
         println!("Action2 called with event data: {:?}", event);
+    }
+}
+// The single actions struct implements every state actions trait
+impl ITestFsmActions for ActionsWithClonableData {
+    type EventParams = Self;
+    type StateAActions = Self;
+    type StateBActions = Self;
+    fn state_a(&mut self) -> &mut Self {
+        self
+    }
+    fn state_b(&mut self) -> &mut Self {
+        self
     }
 }
 #[test]
@@ -34,10 +48,12 @@ impl<'a> ITestFsmEventParams for ActionsWithPointers<'a> {
     type GoToAParams = *const i32;
     type GoToBParams = &'a str;
 }
-impl<'a> ITestFsmActions for ActionsWithPointers<'a> {
+impl<'a> IStateBActions<ActionsWithPointers<'a>> for ActionsWithPointers<'a> {
     fn handle_go_to_b(&mut self, event: &'a str) {
         println!("Action1 called with event data: {}", event);
     }
+}
+impl<'a> IStateAActions<ActionsWithPointers<'a>> for ActionsWithPointers<'a> {
     fn handle_go_to_a(&mut self, event: *const i32) {
         unsafe {
             if !event.is_null() {
@@ -46,6 +62,18 @@ impl<'a> ITestFsmActions for ActionsWithPointers<'a> {
                 println!("Action2 called with null pointer");
             }
         }
+    }
+}
+// The single actions struct implements every state actions trait
+impl<'a> ITestFsmActions for ActionsWithPointers<'a> {
+    type EventParams = Self;
+    type StateAActions = Self;
+    type StateBActions = Self;
+    fn state_a(&mut self) -> &mut Self {
+        self
+    }
+    fn state_b(&mut self) -> &mut Self {
+        self
     }
 }
 

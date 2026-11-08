@@ -5,12 +5,17 @@ generate_fsm!(
 );
 
 use mockall::mock;
-use substate_to_substate::{ISubstateToSubstateActions, ISubstateToSubstateEventParams};
+use substate_to_substate::{
+    IStateBActions, IStateBStateBaActions, IStateBStateBbActions, ISubstateToSubstateActions,
+    ISubstateToSubstateEventParams,
+};
 
 mock! {
     SubstateToSubstateActions {}
-    impl ISubstateToSubstateActions for SubstateToSubstateActions {
+    impl IStateBStateBaActions<MockSubstateToSubstateActions> for SubstateToSubstateActions {
         fn handle_go_to_ba(&mut self, event: <MockSubstateToSubstateActions as ISubstateToSubstateEventParams>::GoToBaParams);
+    }
+    impl IStateBStateBbActions<MockSubstateToSubstateActions> for SubstateToSubstateActions {
         fn handle_go_to_bb(&mut self, event: <MockSubstateToSubstateActions as ISubstateToSubstateEventParams>::GoToBbParams);
     }
 }
@@ -18,6 +23,26 @@ mock! {
 impl ISubstateToSubstateEventParams for MockSubstateToSubstateActions {
     type GoToBaParams = ();
     type GoToBbParams = ();
+}
+
+impl IStateBActions<MockSubstateToSubstateActions> for MockSubstateToSubstateActions {
+    type StateBStateBaActions = Self;
+    type StateBStateBbActions = Self;
+    fn state_ba(&mut self) -> &mut Self {
+        self
+    }
+    fn state_bb(&mut self) -> &mut Self {
+        self
+    }
+}
+
+// The mock implements every state actions trait
+impl ISubstateToSubstateActions for MockSubstateToSubstateActions {
+    type EventParams = Self;
+    type StateBActions = Self;
+    fn state_b(&mut self) -> &mut Self {
+        self
+    }
 }
 
 #[test]

@@ -20,13 +20,17 @@ use substate_exit::{ISubstateExitActions, ISubstateExitEventParams, NoEventData}
 
 mock! {
     SubstateExitActions {}
-    impl ISubstateExitActions for SubstateExitActions {}
 }
 
 impl ISubstateExitEventParams for MockSubstateExitActions {
     type PauseParams = NoEventData;
     type FinishParams = NoEventData;
     type ShutdownParams = NoEventData;
+}
+
+// No state in this FSM has behavior, so the root trait only carries `EventParams`.
+impl ISubstateExitActions for MockSubstateExitActions {
+    type EventParams = Self;
 }
 
 #[test]

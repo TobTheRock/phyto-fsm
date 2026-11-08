@@ -11,18 +11,28 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use completion_exit::{ICompletionExitActions, ICompletionExitEventParams, NoEventData};
+use completion_exit::{
+    ICompletionExitActions, ICompletionExitEventParams, IDoneActions, NoEventData,
+};
 use mockall::mock;
 
 mock! {
     CompletionExitActions {}
-    impl ICompletionExitActions for CompletionExitActions {
+    impl IDoneActions<MockCompletionExitActions> for CompletionExitActions {
         fn cleanup(&mut self);
     }
 }
 
 impl ICompletionExitEventParams for MockCompletionExitActions {
     type FinishParams = NoEventData;
+}
+
+impl ICompletionExitActions for MockCompletionExitActions {
+    type EventParams = Self;
+    type DoneActions = Self;
+    fn done(&mut self) -> &mut Self {
+        self
+    }
 }
 
 #[test]

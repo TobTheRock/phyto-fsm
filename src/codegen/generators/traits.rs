@@ -1,3 +1,4 @@
+use crate::codegen::state_actions::{Method, StateActions};
 use crate::codegen::{GenerationContext, extract};
 
 pub fn generate_event_params_trait(ctx: &GenerationContext) -> proc_macro2::TokenStream {
@@ -20,103 +21,159 @@ pub fn generate_event_params_trait(ctx: &GenerationContext) -> proc_macro2::Toke
 }
 
 pub fn generate_action_trait(ctx: &GenerationContext) -> proc_macro2::TokenStream {
-    let action_methods = extract::actions(ctx.fsm).map(|(action, event)| {
-        let action_ident = action.ident();
-        let params_ident = event.params_ident();
-        let doc = format!("Action triggered by the `{}` event", event.ident());
-        quote::quote! {
-            #[doc = #doc]
-            fn #action_ident(&mut self, params: Self::#params_ident);
-        }
-    });
-
-    let guard_methods = extract::guards(ctx.fsm).map(|(guard, event)| {
-        let guard_ident = guard.ident();
-        let params_ident = event.params_ident();
-        let doc = format!(
-            "Guard for transitions triggered by the `{}` event",
-            event.ident()
-        );
-        quote::quote! {
-            #[doc = #doc]
-            fn #guard_ident(&self, event: &Self::#params_ident) -> bool;
-        }
-    });
-
-    let direct_action_methods = extract::direct_transition_actions(ctx.fsm).map(|action| {
-        let action_ident = action.ident();
-        quote::quote! {
-            #[doc = "Action on a direct transition"]
-            fn #action_ident(&mut self);
-        }
-    });
-
-    let direct_guard_methods = extract::direct_transition_guards(ctx.fsm).map(|guard| {
-        let guard_ident = guard.ident();
-        quote::quote! {
-            #[doc = "Guard for direct transitions"]
-            fn #guard_ident(&self) -> bool;
-        }
-    });
-
-    let enter_methods = extract::enter_actions(ctx.fsm).map(|enter| {
-        let action_ident = enter.action.ident();
-        let doc = format!("Action run when entering {}", doc_state_list(&enter.states));
-        quote::quote! {
-            #[doc = #doc]
-            fn #action_ident(&mut self);
-        }
-    });
-
-    let exit_methods = extract::exit_actions(ctx.fsm).map(|exit| {
-        let action_ident = exit.action.ident();
-        let doc = format!("Action run when exiting {}", doc_state_list(&exit.states));
-        quote::quote! {
-            #[doc = #doc]
-            fn #action_ident(&mut self);
-        }
-    });
-
     let event_params_trait = &ctx.idents.event_params_trait;
-    let trait_ident = &ctx.idents.action_trait;
-    let trait_doc = format!(
-        "Implement this trait to provide the behavior for `{}`.\n\
-         \n\
-         The state machine calls into your implementation at every meaningful transition boundary.\n\
-         There are four kinds of methods, distinguished by their signature:\n\
-         \n\
-         - **Transition actions** (`fn foo(&mut self, event: Self::XxxParams)`) — called during an\n\
-         \x20 event-triggered transition; the event payload is forwarded to you.\n\
-         - **Direct transition actions** (`fn foo(&mut self)`) — called during a guard-driven\n\
-         \x20 autonomous transition (no event payload).\n\
-         - **Enter / exit actions** (`fn foo(&mut self)`) — called when the machine enters or leaves\n\
-         \x20 a particular state.\n\
-         - **Guards** (`fn foo(&self, ...) -> bool`) — return `true` to allow a transition, `false`\n\
-         \x20 to block it.\n\
-         \n\
-         Pass your implementation to [`start`] to start the machine.",
-        ctx.idents.fsm
-    );
+    let root = StateActions::root(ctx.fsm);
+    let traits = root.iter().map(|state_actions| {
+        let (trait_ident, generics, params) = match state_actions.state {
+            None => (
+                ctx.idents.action_trait.clone(),
+                quote::quote! {},
+                quote::quote! { Self::EventParams },
+            ),
+            Some(state) => (
+                state.actions_trait_ident(),
+                quote::quote! { <P: #event_params_trait> },
+                quote::quote! { P },
+            ),
+        };
+        let event_params_type = state_actions.state.is_none().then(|| {
+            quote::quote! {
+                #[doc = "Parameter types of the events"]
+                type EventParams: #event_params_trait;
+            }
+        });
+        let accessors = state_actions.children.iter().map(|child| {
+            let state = child.state.expect("child state actions belong to a state");
+            let child_trait = state.actions_trait_ident();
+            let child_type = state.actions_type_ident();
+            let accessor = state.actions_accessor_ident();
+            let doc = format!("Actions of the `{}` state", state.qualified_name("::"));
+            quote::quote! {
+                type #child_type: #child_trait<#params>;
+                #[doc = #doc]
+                fn #accessor(&mut self) -> &mut Self::#child_type;
+            }
+        });
+        let methods = state_actions
+            .methods
+            .iter()
+            .map(|method| generate_method(method, state_actions, &params, event_params_trait));
+        let doc = state_actions_doc(ctx, state_actions);
 
-    quote::quote! {
-        #[doc = #trait_doc]
-        pub trait #trait_ident : #event_params_trait{
-            #(#action_methods)*
-            #(#direct_action_methods)*
-            #(#enter_methods)*
-            #(#exit_methods)*
-            #(#guard_methods)*
-            #(#direct_guard_methods)*
+        quote::quote! {
+            #[doc = #doc]
+            pub trait #trait_ident #generics {
+                #event_params_type
+                #(#accessors)*
+                #(#methods)*
+            }
+        }
+    });
+
+    quote::quote! { #(#traits)* }
+}
+
+fn generate_method(
+    method: &Method,
+    state_actions: &StateActions,
+    params: &proc_macro2::TokenStream,
+    event_params_trait: &proc_macro2::Ident,
+) -> proc_macro2::TokenStream {
+    let event_type = |event: &crate::fsm::Event| {
+        let params_ident = event.params_ident();
+        quote::quote! { <#params as #event_params_trait>::#params_ident }
+    };
+    let state_name = || {
+        state_actions
+            .state
+            .expect("enter/exit actions belong to a state")
+            .qualified_name("::")
+    };
+    match method {
+        Method::Action(action, event) => {
+            let action_ident = action.ident();
+            let event_type = event_type(event);
+            let doc = format!("Action triggered by the `{}` event", event.ident());
+            quote::quote! {
+                #[doc = #doc]
+                fn #action_ident(&mut self, params: #event_type);
+            }
+        }
+        Method::Guard(guard, event) => {
+            let guard_ident = guard.ident();
+            let event_type = event_type(event);
+            let doc = format!(
+                "Guard for transitions triggered by the `{}` event",
+                event.ident()
+            );
+            quote::quote! {
+                #[doc = #doc]
+                fn #guard_ident(&self, event: &#event_type) -> bool;
+            }
+        }
+        Method::DirectAction(action) => {
+            let action_ident = action.ident();
+            quote::quote! {
+                #[doc = "Action on a direct transition"]
+                fn #action_ident(&mut self);
+            }
+        }
+        Method::DirectGuard(guard) => {
+            let guard_ident = guard.ident();
+            quote::quote! {
+                #[doc = "Guard for direct transitions"]
+                fn #guard_ident(&self) -> bool;
+            }
+        }
+        Method::Enter(action) => {
+            let action_ident = action.ident();
+            let doc = format!("Action run when entering `{}`", state_name());
+            quote::quote! {
+                #[doc = #doc]
+                fn #action_ident(&mut self);
+            }
+        }
+        Method::Exit(action) => {
+            let action_ident = action.ident();
+            let doc = format!("Action run when exiting `{}`", state_name());
+            quote::quote! {
+                #[doc = #doc]
+                fn #action_ident(&mut self);
+            }
         }
     }
 }
 
-/// Renders the owning states of an enter/exit action for a doc string, backtick-quoted and
-/// joined with `or` so a reused action lists every state it fires for.
-fn doc_state_list(states: &[String]) -> String {
-    states
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect::<Vec<_>>()
-        .join(" or ")
+fn state_actions_doc(ctx: &GenerationContext, state_actions: &StateActions) -> String {
+    match state_actions.state {
+        Some(state) => format!(
+            "Actions of the `{}` state: its enter/exit actions, the actions of the transitions \
+             into it and the guards of the transitions out of it.",
+            state.qualified_name("::")
+        ),
+        None => format!(
+            "Implement this trait to provide the behavior for `{}`.\n\
+             \n\
+             The behavior is split into one actions trait per state, reached through the accessors \
+             of this trait and, for substates, of their composite state. The actions of a state \
+             are:\n\
+             \n\
+             - **Enter / exit actions** (`fn foo(&mut self)`) — called when the machine enters or \
+             leaves the state.\n\
+             - **Transition actions** (`fn foo(&mut self, event: P::XxxParams)`) — called during \
+             an event-triggered transition into the state (or an internal transition of the \
+             state); the event payload is forwarded to you.\n\
+             - **Direct transition actions** (`fn foo(&mut self)`) — called during a guard-driven \
+             autonomous transition into the state (no event payload).\n\
+             - **Guards** (`fn foo(&self, ...) -> bool`) — decide the transitions out of the \
+             state; return `true` to allow a transition, `false` to block it.\n\
+             \n\
+             States without any of these get no actions trait. As every state has its own \
+             actions, each can carry its own, state dependent context. One type may also \
+             implement several actions traits and return itself from the accessors.\n\
+             \n\
+             Pass your implementation to [`start`] to start the machine.",
+            ctx.idents.fsm
+        ),
+    }
 }

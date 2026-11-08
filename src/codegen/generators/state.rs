@@ -1,4 +1,6 @@
 use crate::codegen::GenerationContext;
+use crate::codegen::state_actions::{action_owner, guard_owner};
+use crate::fsm::State;
 
 pub fn generate_state_id_enum(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let state_id_enum = &ctx.idents.state_id_enum;
@@ -46,14 +48,12 @@ pub fn generate_state_struct(ctx: &GenerationContext) -> proc_macro2::TokenStrea
     let fsm_enter_fn = ctx.fsm.enter_state().function_ident();
 
     let defer_field = &ctx.deferred.state_field;
-    let defer_clone = &ctx.deferred.state_clone_field;
     let defer_event_method = ctx.deferred.state_node_defer_event_method(state_node);
 
     quote::quote! {
-        #[derive(Copy)]
         struct #real_state<A: #actions_trait> {
             id: #state_id_enum,
-            transition: fn(event: #event_enum<A>, actions: &mut A) -> Option<#state_node<A>>,
+            transition: fn(event: #event_enum<A::EventParams>, actions: &mut A) -> Option<#state_node<A>>,
             direct_transition: fn(actions: &mut A) -> Option<#state_node<A>>,
             enter_state: fn() -> #state_node<A>,
             enter: fn(&mut A, from: &#state_node<A>),
@@ -61,17 +61,11 @@ pub fn generate_state_struct(ctx: &GenerationContext) -> proc_macro2::TokenStrea
             #defer_field
         }
 
+        // Copy/Clone by hand: deriving would require `A` (and its event params) to be Copy/Clone
+        impl<A: #actions_trait> Copy for #real_state<A> {}
         impl<A: #actions_trait> Clone for #real_state<A> {
             fn clone(&self) -> Self {
-                Self {
-                    id: self.id,
-                    transition: self.transition,
-                    direct_transition: self.direct_transition,
-                    enter_state: self.enter_state,
-                    enter: self.enter,
-                    exit: self.exit,
-                    #defer_clone
-                }
+                *self
             }
         }
 
@@ -121,7 +115,7 @@ pub fn generate_state_struct(ctx: &GenerationContext) -> proc_macro2::TokenStrea
 
             #defer_event_method
 
-            fn transition(&self, event: #event_enum<A>, actions: &mut A) -> Option<Self> {
+            fn transition(&self, event: #event_enum<A::EventParams>, actions: &mut A) -> Option<Self> {
                 match self {
                     Self::Real(real) => (real.transition)(event, actions),
                     Self::Initial { .. } => None,
@@ -179,14 +173,16 @@ pub fn generate_state_impl(ctx: &GenerationContext) -> proc_macro2::TokenStream 
             };
             let action = if let Some(a) = t.action() {
                 let action_ident = a.ident();
-                quote::quote! { action.#action_ident(params); }
+                let actions_path = State::actions_path(action_owner(&t));
+                quote::quote! { action #actions_path.#action_ident(params); }
             } else {
                 quote::quote! {}
             };
 
             let guard_condition = if let Some(g) = t.guard() {
                 let guard_ident = g.ident();
-                quote::quote! { if action.#guard_ident(&params) }
+                let actions_path = State::actions_path(guard_owner(&t));
+                quote::quote! { if action #actions_path.#guard_ident(&params) }
             } else {
                 quote::quote! {}
             };
@@ -286,15 +282,17 @@ fn generate_direct_transition(state: &crate::fsm::State<'_>) -> proc_macro2::Tok
 
             let action = if let Some(a) = t.action() {
                 let action_ident = a.ident();
-                quote::quote! { action.#action_ident(); }
+                let actions_path = State::actions_path(action_owner(t));
+                quote::quote! { action #actions_path.#action_ident(); }
             } else {
                 quote::quote! {}
             };
 
             if let Some(g) = t.guard() {
                 let guard_ident = g.ident();
+                let actions_path = State::actions_path(guard_owner(t));
                 quote::quote! {
-                    if action.#guard_ident() {
+                    if action #actions_path.#guard_ident() {
                         #action
                         return Some(#dest);
                     }
@@ -328,8 +326,9 @@ fn generate_enter_action(
 ) -> proc_macro2::TokenStream {
     let enter_action = if let Some(action) = state.enter_action() {
         let action_ident = action.ident();
+        let actions_path = State::actions_path(Some(*state));
         quote::quote! {
-            actions.#action_ident();
+            actions #actions_path.#action_ident();
         }
     } else {
         quote::quote! {}
@@ -360,8 +359,9 @@ fn generate_exit_action(
 ) -> proc_macro2::TokenStream {
     let exit_action = if let Some(action) = state.exit_action() {
         let action_ident = action.ident();
+        let actions_path = State::actions_path(Some(*state));
         quote::quote! {
-            actions.#action_ident();
+            actions #actions_path.#action_ident();
         }
     } else {
         quote::quote! {}

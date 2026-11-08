@@ -61,6 +61,27 @@ impl fsm::State<'_> {
         quote::format_ident!("{}", self.qualified_name("").to_upper_camel_case())
     }
 
+    pub fn actions_trait_ident(&self) -> proc_macro2::Ident {
+        quote::format_ident!("I{}Actions", self.state_id_variant_ident())
+    }
+
+    pub fn actions_type_ident(&self) -> proc_macro2::Ident {
+        quote::format_ident!("{}Actions", self.state_id_variant_ident())
+    }
+
+    pub fn actions_accessor_ident(&self) -> proc_macro2::Ident {
+        quote::format_ident!("{}", self.name().to_snake_case())
+    }
+
+    /// Accessor chain from the root actions to this state's actions, e.g. `.summer().scorching()`
+    pub fn actions_path(state: Option<Self>) -> proc_macro2::TokenStream {
+        let mut accessors: Vec<_> = std::iter::successors(state, |s| s.parent())
+            .map(|s| s.actions_accessor_ident())
+            .collect();
+        accessors.reverse();
+        quote::quote! { #(.#accessors())* }
+    }
+
     pub fn name_literal(&self) -> proc_macro2::Literal {
         proc_macro2::Literal::string(&self.qualified_name("::"))
     }

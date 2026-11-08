@@ -10,17 +10,33 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use deferred_events::{IDeferredEventsActions, IDeferredEventsEventParams, NoEventData};
+use deferred_events::{
+    IDeferredEventsActions, IDeferredEventsEventParams, IStateAActions, IStateCActions,
+    IStateDActions, IStateEActions, IStateEStateBActions, IStateEStateFActions, NoEventData,
+};
 use mockall::mock;
 
+// Note: the generated module nests `StateB` under `StateE` (`StateE::StateB`), because `StateF
+// -> StateB` is declared inside the `state StateE { ... }` block in the puml. The transition
+// graph and action wiring are unaffected (every edge still targets the same state actions), so the
+// state actions are exercised through `IStateEStateBActions` below instead of a top-level
+// `IStateBActions`.
 mock! {
     DeferredEventsActions {}
-    impl IDeferredEventsActions for DeferredEventsActions {
-        fn enter_state_a(&mut self);
-        fn enter_state_b(&mut self);
-        fn enter_state_c(&mut self);
-        fn enter_state_d(&mut self);
+    impl IStateEStateFActions<MockDeferredEventsActions> for DeferredEventsActions {
         fn enter_state_f(&mut self);
+    }
+    impl IStateEStateBActions<MockDeferredEventsActions> for DeferredEventsActions {
+        fn enter_state_b(&mut self);
+    }
+    impl IStateAActions<MockDeferredEventsActions> for DeferredEventsActions {
+        fn enter_state_a(&mut self);
+    }
+    impl IStateCActions<MockDeferredEventsActions> for DeferredEventsActions {
+        fn enter_state_c(&mut self);
+    }
+    impl IStateDActions<MockDeferredEventsActions> for DeferredEventsActions {
+        fn enter_state_d(&mut self);
     }
 }
 
@@ -32,6 +48,38 @@ impl IDeferredEventsEventParams for MockDeferredEventsActions {
     type GoToFParams = NoEventData;
     type GoToBFromCParams = NoEventData;
     type GoToBFromFParams = NoEventData;
+}
+
+// The mock implements every state actions trait
+impl IDeferredEventsActions for MockDeferredEventsActions {
+    type EventParams = Self;
+    type StateEActions = Self;
+    type StateAActions = Self;
+    type StateCActions = Self;
+    type StateDActions = Self;
+    fn state_e(&mut self) -> &mut Self {
+        self
+    }
+    fn state_a(&mut self) -> &mut Self {
+        self
+    }
+    fn state_c(&mut self) -> &mut Self {
+        self
+    }
+    fn state_d(&mut self) -> &mut Self {
+        self
+    }
+}
+
+impl IStateEActions<MockDeferredEventsActions> for MockDeferredEventsActions {
+    type StateEStateFActions = Self;
+    type StateEStateBActions = Self;
+    fn state_f(&mut self) -> &mut Self {
+        self
+    }
+    fn state_b(&mut self) -> &mut Self {
+        self
+    }
 }
 
 #[test]

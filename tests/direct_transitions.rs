@@ -1,25 +1,50 @@
 use phyto_fsm::generate_fsm;
 generate_fsm!(file_path = "test/transitions/direct_transitions.puml");
 
-use direct_transitions::{IDirectTransitionsActions, IDirectTransitionsEventParams};
+use direct_transitions::{
+    IDirectTransitionsActions, IDirectTransitionsEventParams, IStateBActions, IStateCActions,
+    IStateDActions,
+};
 use mockall::mock;
 
 mock! {
     Actions {}
-    impl IDirectTransitionsActions for Actions {
-        // Direct transition actions (no event params)
+    impl IStateBActions<MockActions> for Actions {
+        // Direct transition action (no event params)
         fn action_to_b(&mut self);
-        fn action_to_c(&mut self);
-        // Direct transition guards (no event params)
+        // Guards of the direct transitions out of StateB (no event params)
         fn can_go_to_c(&self) -> bool;
         fn can_go_to_d(&self) -> bool;
-        // Enter actions
+    }
+    impl IStateCActions<MockActions> for Actions {
+        // Direct transition action (no event params)
+        fn action_to_c(&mut self);
+    }
+    impl IStateDActions<MockActions> for Actions {
+        // Enter action
         fn enter_state_d(&mut self);
     }
 }
 
 impl IDirectTransitionsEventParams for MockActions {
     type GoToAParams = ();
+}
+
+// The mock implements every state actions trait
+impl IDirectTransitionsActions for MockActions {
+    type EventParams = Self;
+    type StateBActions = Self;
+    type StateCActions = Self;
+    type StateDActions = Self;
+    fn state_b(&mut self) -> &mut Self {
+        self
+    }
+    fn state_c(&mut self) -> &mut Self {
+        self
+    }
+    fn state_d(&mut self) -> &mut Self {
+        self
+    }
 }
 
 #[test]

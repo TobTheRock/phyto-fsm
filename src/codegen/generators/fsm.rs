@@ -32,7 +32,7 @@ pub fn generate_fsm(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         let doc = format!("Triggers a `{}` event", event.ident());
         quote::quote! {
             #[doc = #doc]
-            pub fn #fn_ident(&mut self, params: <A as #event_params_trait>::#params_ident) {
+            pub fn #fn_ident(&mut self, params: <A::EventParams as #event_params_trait>::#params_ident) {
                 self.0.#entry_method(#event_enum::#event_ident(params));
             }
         }
@@ -146,7 +146,7 @@ fn generate_trigger_event(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         {
             #entry_point
 
-            fn try_event_based_transition(&mut self, event: #event_enum<A>) -> bool {
+            fn try_event_based_transition(&mut self, event: #event_enum<A::EventParams>) -> bool {
                 #event_body
             }
         }

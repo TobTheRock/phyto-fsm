@@ -3,6 +3,7 @@ mod extract;
 mod generators;
 mod ident;
 mod naming;
+mod state_actions;
 
 pub use naming::NamingTemplate;
 

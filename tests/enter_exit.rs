@@ -4,18 +4,67 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use enter_exit_actions::{IEnterExitActionsActions, IEnterExitActionsEventParams};
+use enter_exit_actions::{
+    IEnterExitActionsActions, IEnterExitActionsEventParams, IStateAActions, IStateCActions,
+    IStateCStateCaActions,
+};
 use mockall::{Sequence, mock};
 
+// StateC has composite state actions (it owns both its own enter/exit actions and the accessor
+// to its StateCA substate actions), which mockall can't express as a single trait impl
+// block, so the mock carries every method inherently and the state actions traits are
+// hand-implemented, forwarding to the inherent mocked methods.
 mock! {
-    Actions {}
-    impl IEnterExitActionsActions for Actions {
+    Actions {
         fn enter_state_a(&mut self);
         fn exit_state_a(&mut self);
         fn enter_state_c(&mut self);
         fn exit_state_c(&mut self);
         fn enter_state_ca(&mut self);
         fn exit_state_ca(&mut self);
+    }
+}
+
+impl IStateAActions<MockActions> for MockActions {
+    fn enter_state_a(&mut self) {
+        MockActions::enter_state_a(self)
+    }
+    fn exit_state_a(&mut self) {
+        MockActions::exit_state_a(self)
+    }
+}
+
+impl IStateCStateCaActions<MockActions> for MockActions {
+    fn enter_state_ca(&mut self) {
+        MockActions::enter_state_ca(self)
+    }
+    fn exit_state_ca(&mut self) {
+        MockActions::exit_state_ca(self)
+    }
+}
+
+impl IStateCActions<MockActions> for MockActions {
+    type StateCStateCaActions = Self;
+    fn state_ca(&mut self) -> &mut Self {
+        self
+    }
+    fn enter_state_c(&mut self) {
+        MockActions::enter_state_c(self)
+    }
+    fn exit_state_c(&mut self) {
+        MockActions::exit_state_c(self)
+    }
+}
+
+impl IEnterExitActionsActions for MockActions {
+    type EventParams = Self;
+    type StateAActions = Self;
+    type StateCActions = Self;
+    fn state_a(&mut self) -> &mut Self {
+        self
+    }
+    fn state_c(&mut self) -> &mut Self {
+        self
     }
 }
 

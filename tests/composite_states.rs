@@ -4,14 +4,21 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use composite_states::{ICompositeStatesActions, ICompositeStatesEventParams};
+use composite_states::{
+    ICompositeStatesActions, ICompositeStatesEventParams, IStateAActions, IStateAStateAaActions,
+    IStateAStateAaStateAabActions, IStateAStateAbActions, IStateBActions,
+};
 use mockall::mock;
 
 mock! {
     CompositeStatesActions {}
-    impl ICompositeStatesActions for CompositeStatesActions {
+    impl IStateAStateAaStateAabActions<MockCompositeStatesActions> for CompositeStatesActions {
         fn handle_go_to_aab(&mut self, event: <MockCompositeStatesActions as ICompositeStatesEventParams>::GoToAabParams);
+    }
+    impl IStateAStateAbActions<MockCompositeStatesActions> for CompositeStatesActions {
         fn handle_go_to_ab(&mut self, event: <MockCompositeStatesActions as ICompositeStatesEventParams>::GoToAbParams);
+    }
+    impl IStateBActions<MockCompositeStatesActions> for CompositeStatesActions {
         fn handle_go_to_b(&mut self, event: <MockCompositeStatesActions as ICompositeStatesEventParams>::GoToBParams);
     }
 }
@@ -20,6 +27,37 @@ impl ICompositeStatesEventParams for MockCompositeStatesActions {
     type GoToAabParams = ();
     type GoToAbParams = ();
     type GoToBParams = ();
+}
+
+// The mock implements every state actions trait in the composite hierarchy
+impl ICompositeStatesActions for MockCompositeStatesActions {
+    type EventParams = Self;
+    type StateAActions = Self;
+    type StateBActions = Self;
+    fn state_a(&mut self) -> &mut Self {
+        self
+    }
+    fn state_b(&mut self) -> &mut Self {
+        self
+    }
+}
+
+impl IStateAActions<MockCompositeStatesActions> for MockCompositeStatesActions {
+    type StateAStateAaActions = Self;
+    type StateAStateAbActions = Self;
+    fn state_aa(&mut self) -> &mut Self {
+        self
+    }
+    fn state_ab(&mut self) -> &mut Self {
+        self
+    }
+}
+
+impl IStateAStateAaActions<MockCompositeStatesActions> for MockCompositeStatesActions {
+    type StateAStateAaStateAabActions = Self;
+    fn state_aab(&mut self) -> &mut Self {
+        self
+    }
 }
 
 #[test]

@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use phyto_fsm::generate_fsm;
 generate_fsm!(file_path = "test/actions/actions.puml");
 
-use test_fsm::{ITestFsmActions, ITestFsmEventParams};
+use test_fsm::{IStateAActions, IStateBActions, ITestFsmActions, ITestFsmEventParams};
 
 enum FollowUpEvent {
     GoToA(i32),
@@ -27,12 +27,27 @@ impl ITestFsmEventParams for MyActions {
     type GoToAParams = i32;
 }
 
+// One type can implement every state actions trait by returning itself from each accessor
 impl ITestFsmActions for MyActions {
+    type EventParams = Self;
+    type StateAActions = Self;
+    type StateBActions = Self;
+    fn state_a(&mut self) -> &mut Self {
+        self
+    }
+    fn state_b(&mut self) -> &mut Self {
+        self
+    }
+}
+
+impl IStateBActions<Self> for MyActions {
     fn handle_go_to_b(&mut self, _event: ()) {
         println!("Action1: transitioning to StateB, requesting follow-up GoToA");
         self.follow_up_tx.send(FollowUpEvent::GoToA(42)).unwrap();
     }
+}
 
+impl IStateAActions<Self> for MyActions {
     fn handle_go_to_a(&mut self, event: i32) {
         println!("Action2: transitioning back to StateA with param={event}");
     }

@@ -11,14 +11,17 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use composite_exit::{ICompositeExitActions, ICompositeExitEventParams, NoEventData};
+use composite_exit::{
+    ICompositeExitActions, ICompositeExitEventParams, IWorkingActions, NoEventData,
+};
 use mockall::mock;
 
 mock! {
-    CompositeExitActions {}
-    impl ICompositeExitActions for CompositeExitActions {
-        fn cleanup(&mut self);
+    CompositeExitActions {
         fn goodbye(&mut self, event: <MockCompositeExitActions as ICompositeExitEventParams>::ShutdownParams);
+    }
+    impl IWorkingActions<MockCompositeExitActions> for CompositeExitActions {
+        fn cleanup(&mut self);
     }
 }
 
@@ -26,6 +29,20 @@ impl ICompositeExitEventParams for MockCompositeExitActions {
     type PauseParams = NoEventData;
     type ResumeParams = NoEventData;
     type ShutdownParams = NoEventData;
+}
+
+impl ICompositeExitActions for MockCompositeExitActions {
+    type EventParams = Self;
+    type WorkingActions = Self;
+    fn working(&mut self) -> &mut Self {
+        self
+    }
+    fn goodbye(
+        &mut self,
+        params: <Self::EventParams as ICompositeExitEventParams>::ShutdownParams,
+    ) {
+        MockCompositeExitActions::goodbye(self, params)
+    }
 }
 
 #[test]

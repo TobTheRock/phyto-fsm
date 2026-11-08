@@ -10,20 +10,35 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use exit_states::{IExitStatesActions, IExitStatesEventParams, NoEventData};
+use exit_states::{IActiveActions, IExitStatesActions, IExitStatesEventParams, NoEventData};
 use mockall::mock;
 
+// `goodbye` is the action on the top-level `Active --> [*]` transition, so it lives on the
+// root trait itself rather than on a state actions trait; it's mocked as an inherent method
+// alongside the `Active` state actions' `cleanup`, and the root trait impl below forwards to it.
 mock! {
-    ExitStatesActions {}
-    impl IExitStatesActions for ExitStatesActions {
-        fn cleanup(&mut self);
+    ExitStatesActions {
         fn goodbye(&mut self, event: <MockExitStatesActions as IExitStatesEventParams>::ShutdownParams);
+    }
+    impl IActiveActions<MockExitStatesActions> for ExitStatesActions {
+        fn cleanup(&mut self);
     }
 }
 
 impl IExitStatesEventParams for MockExitStatesActions {
     type WorkParams = NoEventData;
     type ShutdownParams = NoEventData;
+}
+
+impl IExitStatesActions for MockExitStatesActions {
+    type EventParams = Self;
+    type ActiveActions = Self;
+    fn active(&mut self) -> &mut Self {
+        self
+    }
+    fn goodbye(&mut self, params: <Self::EventParams as IExitStatesEventParams>::ShutdownParams) {
+        MockExitStatesActions::goodbye(self, params)
+    }
 }
 
 #[test]

@@ -4,12 +4,18 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use internal_transitions::{IInternalTransitionsActions, IInternalTransitionsEventParams};
+use internal_transitions::{
+    IInternalTransitionsActions, IInternalTransitionsEventParams, IStateAActions, IStateBActions,
+    IStateBStateBaActions,
+};
 use mockall::{Sequence, mock};
 
+// `handle_internal_event`/`handle_self_transition_event` are each owned by two state actions traits
+// (StateA and StateB::StateBA), and StateB has composite state actions (accessor to StateBA plus its
+// own enter/exit actions). Both are reasons mockall's single trait-impl form would clash, so fall
+// back to one inherent mock with every method and hand-written trait impls that forward to it.
 mock! {
-    Actions {}
-    impl IInternalTransitionsActions for Actions {
+    Actions {
         fn handle_internal_event(&mut self, params: <MockActions as IInternalTransitionsEventParams>::InternalEventParams);
         fn handle_self_transition_event(&mut self, params: <MockActions as IInternalTransitionsEventParams>::SelfTransitionEventParams);
         fn enter_state_a(&mut self);
@@ -23,6 +29,68 @@ impl IInternalTransitionsEventParams for MockActions {
     type InternalEventParams = ();
     type SelfTransitionEventParams = ();
     type GoToBParams = ();
+}
+
+impl IStateAActions<MockActions> for MockActions {
+    fn handle_internal_event(
+        &mut self,
+        params: <MockActions as IInternalTransitionsEventParams>::InternalEventParams,
+    ) {
+        MockActions::handle_internal_event(self, params)
+    }
+    fn handle_self_transition_event(
+        &mut self,
+        params: <MockActions as IInternalTransitionsEventParams>::SelfTransitionEventParams,
+    ) {
+        MockActions::handle_self_transition_event(self, params)
+    }
+    fn enter_state_a(&mut self) {
+        MockActions::enter_state_a(self)
+    }
+    fn exit_state_a(&mut self) {
+        MockActions::exit_state_a(self)
+    }
+}
+
+impl IStateBStateBaActions<MockActions> for MockActions {
+    fn handle_internal_event(
+        &mut self,
+        params: <MockActions as IInternalTransitionsEventParams>::InternalEventParams,
+    ) {
+        MockActions::handle_internal_event(self, params)
+    }
+    fn handle_self_transition_event(
+        &mut self,
+        params: <MockActions as IInternalTransitionsEventParams>::SelfTransitionEventParams,
+    ) {
+        MockActions::handle_self_transition_event(self, params)
+    }
+}
+
+impl IStateBActions<MockActions> for MockActions {
+    type StateBStateBaActions = Self;
+    fn state_ba(&mut self) -> &mut Self {
+        self
+    }
+    fn enter_state_b(&mut self) {
+        MockActions::enter_state_b(self)
+    }
+    fn exit_state_b(&mut self) {
+        MockActions::exit_state_b(self)
+    }
+}
+
+// The mock implements every state actions trait
+impl IInternalTransitionsActions for MockActions {
+    type EventParams = Self;
+    type StateAActions = Self;
+    type StateBActions = Self;
+    fn state_a(&mut self) -> &mut Self {
+        self
+    }
+    fn state_b(&mut self) -> &mut Self {
+        self
+    }
 }
 
 struct Fixture {

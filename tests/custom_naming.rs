@@ -15,7 +15,9 @@ generate_fsm!(
 //   module:       test_fsm_machine  (default: test_fsm)
 //   actions trait: TestFsmMachineActions  (default: ITestFsmActions)
 //   params trait:  TestFsmMachineEventParams  (default: ITestFsmEventParams)
-use test_fsm_machine::{TestFsmMachineActions, TestFsmMachineEventParams};
+use test_fsm_machine::{
+    IStateAActions, IStateBActions, TestFsmMachineActions, TestFsmMachineEventParams,
+};
 
 struct MyActions;
 
@@ -24,9 +26,25 @@ impl TestFsmMachineEventParams for MyActions {
     type GoToAParams = ();
 }
 
-impl TestFsmMachineActions for MyActions {
+impl IStateBActions<MyActions> for MyActions {
     fn handle_go_to_b(&mut self, _: ()) {}
+}
+
+impl IStateAActions<MyActions> for MyActions {
     fn handle_go_to_a(&mut self, _: ()) {}
+}
+
+// The single actions struct implements every state actions trait
+impl TestFsmMachineActions for MyActions {
+    type EventParams = Self;
+    type StateAActions = Self;
+    type StateBActions = Self;
+    fn state_a(&mut self) -> &mut Self {
+        self
+    }
+    fn state_b(&mut self) -> &mut Self {
+        self
+    }
 }
 
 #[test]

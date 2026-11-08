@@ -8,14 +8,20 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use guarded_completion::{IGuardedCompletionActions, IGuardedCompletionEventParams, NoEventData};
+use guarded_completion::{
+    IGuardedCompletionActions, IGuardedCompletionEventParams, IRechargeActions, IWorkingActions,
+    IWorkingIdleActions, NoEventData,
+};
 use mockall::mock;
 
 mock! {
     GuardedCompletionActions {}
-    impl IGuardedCompletionActions for GuardedCompletionActions {
+    // The completion guards are asked by `Working::Idle`, the substate being left
+    impl IWorkingIdleActions<MockGuardedCompletionActions> for GuardedCompletionActions {
         fn low_battery(&self, event: &NoEventData) -> bool;
         fn ok(&self, event: &NoEventData) -> bool;
+    }
+    impl IRechargeActions<MockGuardedCompletionActions> for GuardedCompletionActions {
         fn cleanup(&mut self, event: NoEventData);
     }
 }
@@ -24,6 +30,26 @@ impl IGuardedCompletionEventParams for MockGuardedCompletionActions {
     type PauseParams = NoEventData;
     type FinishParams = NoEventData;
     type ShutdownParams = NoEventData;
+}
+
+// The mock implements every state actions trait
+impl IGuardedCompletionActions for MockGuardedCompletionActions {
+    type EventParams = Self;
+    type WorkingActions = Self;
+    type RechargeActions = Self;
+    fn working(&mut self) -> &mut Self {
+        self
+    }
+    fn recharge(&mut self) -> &mut Self {
+        self
+    }
+}
+
+impl IWorkingActions<Self> for MockGuardedCompletionActions {
+    type WorkingIdleActions = Self;
+    fn idle(&mut self) -> &mut Self {
+        self
+    }
 }
 
 #[test]
