@@ -189,6 +189,7 @@ struct RealState<T: IPlantFsmActions> {
     // Transition based on an event, depending on the state
     // Returns Some for external and self transitions (a real target or a pseudo-state)
     // Internal transitions will return None, same if the event is ignored
+    #[allow(clippy::type_complexity)]
     transition:
         fn(event: PlantFsmEvent<T::EventParams>, actions: &mut T) -> Option<PlantFsmStateNode<T>>,
     // Direct transitions, not based on an event
@@ -208,15 +209,7 @@ struct RealState<T: IPlantFsmActions> {
 impl<T: IPlantFsmActions> Copy for RealState<T> {}
 impl<T: IPlantFsmActions> Clone for RealState<T> {
     fn clone(&self) -> Self {
-        Self {
-            id: self.id,
-            transition: self.transition,
-            direct_transition: self.direct_transition,
-            enter_state: self.enter_state,
-            enter: self.enter,
-            exit: self.exit,
-            defer_event: self.defer_event,
-        }
+        *self
     }
 }
 impl<T: IPlantFsmActions> PartialEq for RealState<T> {
