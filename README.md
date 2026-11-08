@@ -293,7 +293,8 @@ The following is generated:
 |---------------|----------------|-------------|
 | **FSM Struct** | `{DiagramName}` | Main state machine struct (UpperCamelCase) |
 | **Event Parameters Trait** | `I{DiagramName}EventParams` | Trait defining event parameter types |
-| **Actions Trait** | `I{DiagramName}Actions` | Trait defining action methods |
+| **Actions Trait** | `I{DiagramName}Actions` | Root trait handing out the state actions |
+| **State Actions Trait** | `I{QualifiedState}Actions` | Actions and guards of one state, e.g. `ISummerScorchingActions` for `Summer::Scorching` |
 | **State ID Enum** | `{DiagramName}State` | Enum returned by `current_state()` |
 | **Module** | `{diagram_name}` | Generated module name (snake_case) |
 
@@ -305,8 +306,23 @@ From the elements given by the custom syntax the following is derived:
 |-----------------|----------------|----------------|
 | **Event** | Method name of the FSM Struct | snake_case of event name |
 | **Event** | Parameter type | `{EventName}Params` |
-| **Action** (Transition/Enter/Exit) | Method name of the Actions Trait | snake_case of action name |
+| **Action** (Transition/Enter/Exit) / **Guard** | Method name of a State Actions Trait | snake_case of action name |
+| **State** (with actions or guards) | Accessor method returning its state actions | snake_case of state name |
 | **State** | State name | Preserved as written in PlantUML |
+
+### State Actions
+
+Actions and guards are grouped into one State Actions Trait per state, so each state can carry its own context.
+The state actions own:
+
+- the enter/exit actions of its state
+- the actions of all transitions **into** the state (internal transitions belong to their own state)
+- the guards of all transitions **out of** the state
+- accessors to the state actions of its substates
+
+The root Actions Trait declares the event parameter type (`type EventParams`) and the accessors for the
+top-level states. States without any actions or guards (in their whole subtree) get no state actions.
+One type may implement several State Actions Traits and return itself from the accessors.
 
 ### Custom Naming Templates
 
@@ -385,52 +401,124 @@ generate_fsm!(
 ### 3. Implement your actions
 
 ```rust,ignore
-use plant_fsm::{IPlantFsmActions, IPlantFsmEventParams, NoEventData};
+use std::time::SystemTime;
 
-struct PlantActions;
+use plant_fsm::{
+    IAutumnActions, IPlantFsmActions, IPlantFsmEventParams, ISpringActions, ISummerActions,
+    ISummerScorchingActions, IWinterActions, NoEventData,
+};
 
-impl IPlantFsmEventParams for PlantActions {
-    type TimeAdvancesParams = std::time::SystemTime;
+struct Params;
+
+impl IPlantFsmEventParams for Params {
+    type TimeAdvancesParams = SystemTime;
     type TemperatureRisesParams = NoEventData;
     type TemperatureDropsParams = NoEventData;
 }
 
+// Root: hands out the actions of each state
+#[derive(Default)]
+struct PlantActions {
+    winter: Winter,
+    spring: Spring,
+    summer: Summer,
+    autumn: Autumn,
+}
+
 impl IPlantFsmActions for PlantActions {
-    // Transition actions
-    fn start_blooming(&mut self, time: Self::TimeAdvancesParams) {
-        println!("Started blooming at {:?}", time);
+    type EventParams = Params;
+    type WinterActions = Winter;
+    type SpringActions = Spring;
+    type SummerActions = Summer;
+    type AutumnActions = Autumn;
+
+    fn winter(&mut self) -> &mut Winter { &mut self.winter }
+    fn spring(&mut self) -> &mut Spring { &mut self.spring }
+    fn summer(&mut self) -> &mut Summer { &mut self.summer }
+    fn autumn(&mut self) -> &mut Autumn { &mut self.autumn }
+}
+
+// Each state actions type keeps its own, state dependent context
+#[derive(Default)]
+struct Winter {
+    winters_seen: u32,
+}
+
+impl IWinterActions<Params> for Winter {
+    // Enter action
+    fn winter_is_coming(&mut self) {
+        self.winters_seen += 1;
+        println!("Brace yourselves, winter #{} is coming!", self.winters_seen);
     }
 
-    fn ripen_fruit(&mut self, _: Self::TimeAdvancesParams) {
-        println!("Fruit is ripening");
-    }
-
-    fn drop_petals(&mut self, _: Self::TimeAdvancesParams) {
+    // Action of the transition into Winter (Autumn --> Winter)
+    fn drop_petals(&mut self, _: SystemTime) {
         println!("Dropping petals");
     }
 
+    // Guard of the transition out of Winter (Winter --> Spring)
+    fn enough_time_passed(&self, _: &SystemTime) -> bool {
+        true // your logic here
+    }
+}
+
+#[derive(Default)]
+struct Spring;
+
+impl ISpringActions<Params> for Spring {
+    fn enough_time_passed(&self, _: &SystemTime) -> bool {
+        true
+    }
+}
+
+#[derive(Default)]
+struct Summer {
+    scorching: Scorching,
+}
+
+impl ISummerActions<Params> for Summer {
+    // Composite states hand out the actions of their substates
+    type SummerScorchingActions = Scorching;
+    fn scorching(&mut self) -> &mut Scorching { &mut self.scorching }
+
+    fn start_blooming(&mut self, time: SystemTime) {
+        println!("Started blooming at {:?}", time);
+    }
+
+    fn enough_time_passed(&self, _: &SystemTime) -> bool {
+        true
+    }
+}
+
+#[derive(Default)]
+struct Scorching;
+
+impl ISummerScorchingActions<Params> for Scorching {
     // Internal transition action (no exit/enter triggered)
-    fn spontaneous_combustion(&mut self, _: Self::TemperatureRisesParams) {
+    fn spontaneous_combustion(&mut self, _: NoEventData) {
         println!("Too hot! Spontaneous combustion!");
     }
 
-    // Enter actions
-    fn winter_is_coming(&mut self) {
-        println!("Brace yourselves, winter is coming!");
-    }
-
+    // Enter/exit actions
     fn start_heat_wave(&mut self) {
         println!("Heat wave starting!");
     }
 
-    // Exit actions
     fn end_heat_wave(&mut self) {
         println!("Heat wave ending, cooling down...");
     }
+}
 
-    // Guards
-    fn enough_time_passed(&self, _: &Self::TimeAdvancesParams) -> bool {
-        true // your logic here
+#[derive(Default)]
+struct Autumn;
+
+impl IAutumnActions<Params> for Autumn {
+    fn ripen_fruit(&mut self, _: SystemTime) {
+        println!("Fruit is ripening");
+    }
+
+    fn enough_time_passed(&self, _: &SystemTime) -> bool {
+        true
     }
 }
 ```
@@ -439,7 +527,7 @@ impl IPlantFsmActions for PlantActions {
 
 ```rust,ignore
 fn main() {
-    let actions = PlantActions;
+    let actions = PlantActions::default();
     // Creating the FSM triggers winter_is_coming() enter action
     let mut fsm = plant_fsm::start(actions);
 
