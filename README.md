@@ -323,6 +323,7 @@ The state actions own:
 The root Actions Trait declares the event parameter type (`type EventParams`) and the accessors for the
 top-level states. States without any actions or guards (in their whole subtree) get no state actions.
 One type may implement several State Actions Traits and return itself from the accessors.
+See the [state_data example](https://github.com/TobTheRock/phytofsm/blob/main/examples/state_data.rs) for states carrying their own data.
 
 ### Custom Naming Templates
 
