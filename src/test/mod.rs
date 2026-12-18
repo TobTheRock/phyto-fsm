@@ -44,6 +44,7 @@ impl FsmTestData {
             Self::misc(),
             Self::internal_type_names(),
             Self::guards(),
+            Self::guard_order(),
             Self::internal_transitions(),
             Self::same_name_substates(),
             Self::substate_to_substate(),

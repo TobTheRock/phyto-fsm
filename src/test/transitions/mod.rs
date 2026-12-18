@@ -200,7 +200,49 @@ fn build_direct_transitions_fsm() -> Result<UmlFsm> {
     builder.build()
 }
 
+fn build_guard_order_fsm() -> Result<UmlFsm> {
+    let mut builder = UmlFsmBuilder::new("GuardOrder");
+    builder.add_transition(TransitionParameters::Enter { target: "StateA" });
+    builder.add_transition(TransitionParameters::Event {
+        source: "StateA",
+        target: "StateB",
+        event: Event::from("Go"),
+        action: None,
+        guard: None,
+    });
+    builder.add_transition(TransitionParameters::Event {
+        source: "StateA",
+        target: "StateC",
+        event: Event::from("Go"),
+        action: None,
+        guard: Some(Action::from("Special")),
+    });
+    builder.add_transition(TransitionParameters::Direct {
+        source: "StateB",
+        target: "StateA",
+        action: None,
+        guard: None,
+    });
+    builder.add_transition(TransitionParameters::Direct {
+        source: "StateB",
+        target: "StateC",
+        action: None,
+        guard: Some(Action::from("SpecialDirect")),
+    });
+    builder.build()
+}
+
 impl FsmTestData {
+    pub fn guard_order() -> Self {
+        let path = get_adjacent_file_path(file!(), "guard_order.puml");
+        Self {
+            name: "guard_order",
+            content: include_str!("./guard_order.puml"),
+            parsed: build_guard_order_fsm().expect("Failed to create expected FSM"),
+            path,
+        }
+    }
+
     pub fn guards() -> Self {
         let path = get_adjacent_file_path(file!(), "guards.puml");
         Self {
