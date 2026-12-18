@@ -66,7 +66,11 @@ impl<'a> State<'a> {
         Self { id, arena }
     }
 
-    pub fn name(&self) -> &str {
+    pub fn id(&self) -> StateId {
+        self.id
+    }
+
+    pub fn name(&self) -> &'a str {
         &self.node_data().name
     }
 
@@ -77,17 +81,17 @@ impl<'a> State<'a> {
         self.node_data().is_enter()
     }
 
-    pub fn enter_action(&self) -> Option<&Action> {
+    pub fn enter_action(&self) -> Option<&'a Action> {
         self.node_data().enter_action.as_ref()
     }
 
-    pub fn exit_action(&self) -> Option<&Action> {
+    pub fn exit_action(&self) -> Option<&'a Action> {
         self.node_data().exit_action.as_ref()
     }
 
     /// The state's real outgoing transitions. The `Enter` pseudo-transition (whose source is
     /// `[*]`, not this state) is excluded — query it via [`is_enter`](Self::is_enter).
-    pub fn transitions(&self) -> impl Iterator<Item = Transition<'_>> {
+    pub fn transitions(&self) -> impl Iterator<Item = Transition<'a>> + use<'a> {
         let arena = self.arena;
         self.node_data()
             .transitions
@@ -117,15 +121,20 @@ impl<'a> State<'a> {
         }
     }
 
-    pub fn deferred_events(&self) -> impl Iterator<Item = &Event> {
+    /// Whether `other` is nested (at any depth) inside this state.
+    pub fn encloses(&self, other: &State<'_>) -> bool {
+        std::iter::successors(other.parent(), |s| s.parent()).any(|s| s.id() == self.id)
+    }
+
+    pub fn deferred_events(&self) -> impl Iterator<Item = &'a Event> + 'a {
         self.node_data().deferred_events.iter()
     }
 
-    fn node(&self) -> &indextree::Node<StateData> {
+    fn node(&self) -> &'a indextree::Node<StateData> {
         &self.arena[self.id]
     }
 
-    fn node_data(&self) -> &StateData {
+    fn node_data(&self) -> &'a StateData {
         self.node().get()
     }
 }

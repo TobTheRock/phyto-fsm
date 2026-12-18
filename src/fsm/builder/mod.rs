@@ -1,7 +1,7 @@
 use crate::debug::debug;
 use crate::error::Result;
 
-use self::error::BuildError;
+pub use self::error::BuildError;
 
 use super::model::{StateData, StateId, TransitionData, TransitionParameters, UmlFsm};
 use super::types::{Action, Event};
@@ -157,9 +157,7 @@ impl UmlFsmBuilder {
         validation::substate_exits_have_completion(&self.arena)?;
         inheritance::redirect_substate_exits(&mut self.arena);
 
-        validation::injective_action_mapping(&self.arena)?;
         validation::no_conflicting_transitions(&self.arena)?;
-        validation::unique_guards_per_event(&self.arena)?;
         validation::single_root_enter(&self.arena)?;
 
         inheritance::extract_deferred_events(&mut self.arena);
@@ -169,7 +167,11 @@ impl UmlFsmBuilder {
             return Err(BuildError::EmptyName.into());
         }
 
-        Ok(UmlFsm::new(name, self.arena.into_inner()))
+        // The action uses are a view of the model, validated once it is built.
+        let fsm = UmlFsm::new(name, self.arena.into_inner());
+        validation::consistent_action_uses(&fsm)?;
+        validation::unique_guards_per_event(&fsm)?;
+        Ok(fsm)
     }
 
     fn find_or_create_state(&mut self, name: &str) -> StateId {

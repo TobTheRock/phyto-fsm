@@ -9,7 +9,7 @@ pub enum Error {
     #[error("Parse error: {0}")]
     Parse(String),
     #[error("Build error: {0}")]
-    Build(String),
+    Validation(#[from] crate::fsm::BuildError),
     #[error("Naming template error: {0}")]
     NamingTemplate(String),
 }

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use crate::fsm::types::{Action, Event};
 
+use super::action_use::ActionUse;
 use super::state::{State, StateData};
 use super::transition::Transition;
 
@@ -30,12 +31,24 @@ impl UmlFsm {
             .enter_state()
     }
 
+    /// The top-level state the machine starts in (before descending into initial substates).
+    pub fn initial_state(&self) -> State<'_> {
+        self.states()
+            .find(|state| state.parent().is_none() && state.is_enter())
+            .expect("builder validated a single top-level enter state")
+    }
+
     pub fn states(&self) -> impl Iterator<Item = State<'_>> {
         let arena = &self.arena;
         self.arena.iter().map(move |node| {
             let id = arena.get_node_id(node).unwrap();
             State::new(id, arena)
         })
+    }
+
+    /// Every use of an action or guard name, state by state (see [`State::action_uses`]).
+    pub fn action_uses(&self) -> impl Iterator<Item = ActionUse<'_>> {
+        self.states().flat_map(|state| state.action_uses())
     }
 
     /// All real transitions across the FSM. `Enter` pseudo-transitions are excluded
