@@ -11,14 +11,16 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use composite_exit::{ICompositeExitActions, ICompositeExitEventParams, NoEventData};
+use composite_exit::{
+    ICompositeExitActions, ICompositeExitData, ICompositeExitEventParams, NoEventData,
+};
 use mockall::mock;
 
 mock! {
     CompositeExitActions {}
     impl ICompositeExitActions for CompositeExitActions {
-        fn cleanup(&mut self);
-        fn goodbye(&mut self, event: <MockCompositeExitActions as ICompositeExitEventParams>::ShutdownParams);
+        fn cleanup(&mut self, working: &mut ());
+        fn goodbye(&mut self, working: &mut (), event: <MockCompositeExitActions as ICompositeExitEventParams>::ShutdownParams);
     }
 }
 
@@ -28,34 +30,51 @@ impl ICompositeExitEventParams for MockCompositeExitActions {
     type ShutdownParams = NoEventData;
 }
 
+impl ICompositeExitData for MockCompositeExitActions {
+    type Context = ();
+    type WorkingData = ();
+    type WorkingBusyData = ();
+    type WorkingIdleData = ();
+}
+
+impl AsRef<()> for MockCompositeExitActions {
+    fn as_ref(&self) -> &() {
+        &()
+    }
+}
+
 #[test]
 fn shutdown_from_composite_ends_the_fsm() {
     let mut actions = MockCompositeExitActions::new();
-    actions.expect_cleanup().returning(|| ()).times(1);
-    actions.expect_goodbye().returning(|_| ()).times(1);
+    actions.expect_cleanup().returning(|_| ()).times(1);
+    actions.expect_goodbye().returning(|_, _| ()).times(1);
 
-    let mut fsm = composite_exit::start(actions);
+    let mut fsm = composite_exit::start_default(actions);
     assert_eq!(
-        fsm.active_state(),
+        composite_exit::state_of(&fsm).map(|s| s.id()),
         Some(composite_exit::CompositeExitState::WorkingBusy),
         "starts in the composite's initial substate"
     );
 
     // Working --[Shutdown / Goodbye]--> [*]: the substate and composite exit, then the FSM ends
     fsm.shutdown(());
-    assert_eq!(fsm.active_state(), None, "reaching [*] ends the FSM");
+    assert_eq!(
+        composite_exit::state_of(&fsm).map(|s| s.id()),
+        None,
+        "reaching [*] ends the FSM"
+    );
 }
 
 #[test]
 fn events_ignored_after_composite_exit() {
     let mut actions = MockCompositeExitActions::new();
-    actions.expect_cleanup().returning(|| ()).times(1);
-    actions.expect_goodbye().returning(|_| ()).times(1);
+    actions.expect_cleanup().returning(|_| ()).times(1);
+    actions.expect_goodbye().returning(|_, _| ()).times(1);
 
-    let mut fsm = composite_exit::start(actions);
+    let mut fsm = composite_exit::start_default(actions);
     fsm.shutdown(());
 
     // FSM has ended: further events are no-ops
     fsm.pause(());
-    assert_eq!(fsm.active_state(), None);
+    assert_eq!(composite_exit::state_of(&fsm).map(|s| s.id()), None);
 }

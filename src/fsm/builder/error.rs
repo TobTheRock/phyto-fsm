@@ -8,6 +8,12 @@ pub enum BuildError {
     InvalidEnterStates(String),
     #[error("Action {action} is associated with multiple events: {events}")]
     MultipleEventsPerAction { action: Action, events: String },
+    #[error("{guard} is used both as a guard and as an action")]
+    GuardUsedAsAction { guard: Action },
+    #[error(
+        "Action {action} is shared by uses with different signatures: {uses}; an external transition action returns the data of the state it enters, so it may only be shared by external transitions entering the same state"
+    )]
+    ActionWithConflictingUses { action: Action, uses: String },
     #[error("State '{state}' has multiple transitions for event {event:?}")]
     ConflictingTransitions { state: String, event: Option<Event> },
     #[error("Duplicate guard for event {0:?}")]
@@ -16,10 +22,4 @@ pub enum BuildError {
         "substate of '{composite}' exits to [*] but '{composite}' has no completion transition; add `{composite} --> <target>`"
     )]
     SubstateExitWithoutCompletion { composite: String },
-}
-
-impl From<BuildError> for crate::error::Error {
-    fn from(e: BuildError) -> Self {
-        Self::Build(e.to_string())
-    }
 }

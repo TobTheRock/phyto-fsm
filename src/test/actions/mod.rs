@@ -105,6 +105,13 @@ fn build_enter_exit_fsm() -> Result<UmlFsm> {
         action: None,
         guard: None,
     });
+    builder.add_transition(TransitionParameters::Event {
+        source: "StateC",
+        target: "StateC",
+        event: Event::from("GoToCFromC"),
+        action: None,
+        guard: None,
+    });
 
     builder.build()
 }

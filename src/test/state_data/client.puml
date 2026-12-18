@@ -1,0 +1,19 @@
+@startuml Client
+
+[*] --> Disconnected
+Disconnected --> Reconnecting : Connect / StartConnecting
+
+state Reconnecting {
+  [*] --> Connecting
+  Connecting --> Backoff : Failed [CanRetry] / ScheduleRetry
+  Backoff : Tick / CountDown
+  Backoff --> Connecting : Retry [BackoffElapsed]
+}
+
+' Giving up: Disconnected is entered without action, so its data is created by Default
+Connecting --> Disconnected : Failed
+Reconnecting --> Connected : Established / Open
+Connected : Received / Store
+Connected --> Reconnecting : Lost / Reconnect
+
+@enduml

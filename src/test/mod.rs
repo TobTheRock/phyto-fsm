@@ -7,6 +7,7 @@ mod deferred_events;
 mod exit_states;
 mod four_seasons;
 mod misc;
+mod state_data;
 pub mod submachine;
 mod transitions;
 mod utils;
@@ -42,13 +43,16 @@ impl FsmTestData {
             Self::guarded_completion(),
             Self::four_seasons(),
             Self::misc(),
+            Self::internal_type_names(),
             Self::guards(),
+            Self::guard_order(),
             Self::internal_transitions(),
             Self::same_name_substates(),
             Self::substate_to_substate(),
             Self::transitions(),
             Self::direct_transitions(),
             Self::deferred_events(),
+            Self::client(),
         ]
         .into_iter()
     }

@@ -8,7 +8,7 @@ StateA : exit / ExitStateA
 StateA : InternalEvent / HandleInternalEvent
 
 ' Self transition causes exit and re-entry of the state
-StateA -> StateA : SelfTransitionEvent / HandleSelfTransitionEvent
+StateA -> StateA : SelfTransitionEvent / HandleSelfTransitionEventA
 StateA -> StateB : GoToB
 
 state StateB {
@@ -18,7 +18,7 @@ state StateB {
   ' Internal transition, will not cause exit and re-entry of the parent state
   StateBA : InternalEvent / HandleInternalEvent
   ' Self transition causes exit and re-entry of the state
-  StateBA -> StateBA : SelfTransitionEvent / HandleSelfTransitionEvent
+  StateBA -> StateBA : SelfTransitionEvent / HandleSelfTransitionEventBA
 }
 
 @enduml

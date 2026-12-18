@@ -8,15 +8,17 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use guarded_completion::{IGuardedCompletionActions, IGuardedCompletionEventParams, NoEventData};
+use guarded_completion::{
+    IGuardedCompletionActions, IGuardedCompletionData, IGuardedCompletionEventParams, NoEventData,
+};
 use mockall::mock;
 
 mock! {
     GuardedCompletionActions {}
     impl IGuardedCompletionActions for GuardedCompletionActions {
-        fn low_battery(&self, event: &NoEventData) -> bool;
-        fn ok(&self, event: &NoEventData) -> bool;
-        fn cleanup(&mut self, event: NoEventData);
+        fn low_battery(&self, working: &(), idle: &(), event: &NoEventData) -> bool;
+        fn ok(&self, working: &(), idle: &(), event: &NoEventData) -> bool;
+        fn cleanup(&mut self, working: &mut (), idle: &mut (), event: NoEventData);
     }
 }
 
@@ -26,18 +28,34 @@ impl IGuardedCompletionEventParams for MockGuardedCompletionActions {
     type ShutdownParams = NoEventData;
 }
 
+impl IGuardedCompletionData for MockGuardedCompletionActions {
+    type Context = ();
+    type WorkingData = ();
+    type WorkingBusyData = ();
+    type WorkingIdleData = ();
+    type RechargeData = ();
+    type DoneData = ();
+    type StandbyData = ();
+}
+
+impl AsRef<()> for MockGuardedCompletionActions {
+    fn as_ref(&self) -> &() {
+        &()
+    }
+}
+
 #[test]
 fn finish_takes_low_battery_completion_branch() {
     let mut actions = MockGuardedCompletionActions::new();
-    actions.expect_low_battery().returning(|_| true);
-    actions.expect_ok().returning(|_| false);
-    actions.expect_cleanup().returning(|_| ()).once();
+    actions.expect_low_battery().returning(|_, _, _| true);
+    actions.expect_ok().returning(|_, _, _| false);
+    actions.expect_cleanup().returning(|_, _, _| ()).once();
 
-    let mut fsm = guarded_completion::start(actions);
+    let mut fsm = guarded_completion::start_default(actions);
     fsm.pause(());
     fsm.finish(());
     assert_eq!(
-        fsm.active_state(),
+        guarded_completion::state_of(&fsm).map(|s| s.id()),
         Some(guarded_completion::GuardedCompletionState::Recharge),
         "the [LowBattery] completion target is taken and its Cleanup effect runs"
     );
@@ -46,15 +64,15 @@ fn finish_takes_low_battery_completion_branch() {
 #[test]
 fn finish_takes_ok_completion_branch() {
     let mut actions = MockGuardedCompletionActions::new();
-    actions.expect_low_battery().returning(|_| false);
-    actions.expect_ok().returning(|_| true);
+    actions.expect_low_battery().returning(|_, _, _| false);
+    actions.expect_ok().returning(|_, _, _| true);
     actions.expect_cleanup().never();
 
-    let mut fsm = guarded_completion::start(actions);
+    let mut fsm = guarded_completion::start_default(actions);
     fsm.pause(());
     fsm.finish(());
     assert_eq!(
-        fsm.active_state(),
+        guarded_completion::state_of(&fsm).map(|s| s.id()),
         Some(guarded_completion::GuardedCompletionState::Done),
         "the [Ok] completion target is taken, no Cleanup"
     );
@@ -62,15 +80,15 @@ fn finish_takes_ok_completion_branch() {
 #[test]
 fn finish_falls_back_to_unguarded_completion_branch() {
     let mut actions = MockGuardedCompletionActions::new();
-    actions.expect_low_battery().returning(|_| false);
-    actions.expect_ok().returning(|_| false);
+    actions.expect_low_battery().returning(|_, _, _| false);
+    actions.expect_ok().returning(|_, _, _| false);
     actions.expect_cleanup().never();
 
-    let mut fsm = guarded_completion::start(actions);
+    let mut fsm = guarded_completion::start_default(actions);
     fsm.pause(());
     fsm.finish(());
     assert_eq!(
-        fsm.active_state(),
+        guarded_completion::state_of(&fsm).map(|s| s.id()),
         Some(guarded_completion::GuardedCompletionState::Standby),
         "both guards fail, so the unguarded default completion is taken"
     );

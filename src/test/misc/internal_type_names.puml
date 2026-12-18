@@ -1,0 +1,5 @@
+@startuml Step
+' The FSM's name must not collide with the generated internal types
+[*] --> Region
+Region --> Final : Event
+@enduml

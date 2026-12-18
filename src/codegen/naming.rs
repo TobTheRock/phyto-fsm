@@ -8,8 +8,10 @@ const REQUIRED_KEYS: &[&str] = &[
     "fsm",
     "module",
     "event_params_trait",
+    "data_trait",
     "action_trait",
     "state_id_enum",
+    "states_enum",
 ];
 
 #[derive(PartialEq, Eq, Debug, thiserror::Error)]
@@ -33,8 +35,10 @@ pub struct RenderedNames {
     pub fsm: String,
     pub module: String,
     pub event_params_trait: String,
+    pub data_trait: String,
     pub action_trait: String,
     pub state_id_enum: String,
+    pub states_enum: String,
 }
 
 #[derive(Debug, Clone)]
@@ -107,8 +111,10 @@ impl NamingTemplate<'_> {
             fsm: render_value("fsm"),
             module: render_value("module").to_snake_case(),
             event_params_trait: render_value("event_params_trait"),
+            data_trait: render_value("data_trait"),
             action_trait: render_value("action_trait"),
             state_id_enum: render_value("state_id_enum"),
+            states_enum: render_value("states_enum"),
         }
     }
 }
@@ -135,8 +141,10 @@ module = {name}";
 fsm {name}
 module = {name}
 event_params_trait = I{name}EventParams
+data_trait = I{name}Data
 action_trait = I{name}Actions
-state_id_enum = {name}StateId";
+state_id_enum = {name}StateId
+states_enum = {name}States";
         let template = NamingTemplate { content: bad };
         let result = template.render("Foo");
         assert!(result.is_err());
@@ -148,8 +156,10 @@ state_id_enum = {name}StateId";
 fsm = {name}
 module = {name}
 event_params_trait = I{name}EventParams
+data_trait = I{name}Data
 action_trait = I{name}Actions
 state_id_enum = {name}StateId
+states_enum = {name}States
 bogus_key = Something";
         let template = NamingTemplate { content: bad };
         let result = template.render("Foo");
@@ -163,8 +173,10 @@ bogus_key = Something";
 
 module = {name}
   event_params_trait = I{name}EventParams
+data_trait = I{name}Data
 action_trait = I{name}Actions
 state_id_enum = {name}StateId
+states_enum = {name}States
 ";
         let template = NamingTemplate { content: spaced };
         let result = template.render("Foo");
@@ -180,6 +192,8 @@ state_id_enum = {name}StateId
         assert_eq!(names.event_params_trait, "IMyFsmEventParams");
         assert_eq!(names.action_trait, "IMyFsmActions");
         assert_eq!(names.state_id_enum, "MyFsmState");
+        assert_eq!(names.data_trait, "IMyFsmData");
+        assert_eq!(names.states_enum, "MyFsmStates");
     }
 
     #[test]
@@ -188,8 +202,10 @@ state_id_enum = {name}StateId
 fsm = {name}{name}
 module = {name}
 event_params_trait = I{name}EventParams
+data_trait = I{name}Data
 action_trait = I{name}Actions
-state_id_enum = {name}StateId";
+state_id_enum = {name}StateId
+states_enum = {name}States";
         let template = NamingTemplate { content: repeated };
         let names = template.render("Foo").unwrap();
         assert_eq!(names.fsm, "FooFoo");

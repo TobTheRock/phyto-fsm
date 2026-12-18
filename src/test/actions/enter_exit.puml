@@ -25,5 +25,7 @@ StateA -> StateC : GoToC
 StateA -> StateCA : GoToCAFromA
 StateA -> StateCB : GoToCBFromA
 StateC -> StateA : GoToAFromC
+' Self transition of a composite: exits and re-enters it
+StateC -> StateC : GoToCFromC
 
 @enduml

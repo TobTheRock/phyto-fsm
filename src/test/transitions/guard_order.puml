@@ -1,0 +1,11 @@
+@startuml GuardOrder
+[*] --> StateA
+
+' The unguarded transition is the default, even when declared first
+StateA --> StateB : Go
+StateA --> StateC : Go [Special]
+
+' Same for direct transitions
+StateB --> StateA
+StateB --> StateC : [SpecialDirect]
+@enduml
