@@ -23,7 +23,7 @@ fn build_internal_transitions_fsm() -> Result<UmlFsm> {
         source: "StateA",
         target: "StateA",
         event: Event("SelfTransitionEvent".into()),
-        action: Some(Action("HandleSelfTransitionEvent".into())),
+        action: Some(Action("HandleSelfTransitionEventA".into())),
         guard: None,
     });
 
@@ -56,7 +56,7 @@ fn build_internal_transitions_fsm() -> Result<UmlFsm> {
         source: "StateBA",
         target: "StateBA",
         event: Event("SelfTransitionEvent".into()),
-        action: Some(Action("HandleSelfTransitionEvent".into())),
+        action: Some(Action("HandleSelfTransitionEventBA".into())),
         guard: None,
     });
 
