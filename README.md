@@ -84,6 +84,8 @@ StateA --> StateB : EventName / ActionName
 - **ActionName** (optional): The action method called during the transition, separated by `/`
 
 **Be aware that actions MUST be unique per event**, else a compile time error is raised.
+A transition action returns the data of the state it enters (see [State Data](#state-data)), so it can only be
+shared by transitions entering the same state.
 
 #### Run-to-Completion (RTC)
 
@@ -112,8 +114,10 @@ StateA --> StateC : Change [IsFull] / GoToC
 The generated actions trait will include guard methods with the signature:
 
 ```rust,ignore
-fn guard_name(&self, event: &Self::EventNameParams) -> bool;
+fn guard_name(&self, source_data: &Self::SourceData, event: &Self::EventNameParams) -> bool;
 ```
+
+Like all methods, guards get the [data](#state-data) of their (source) state and its superstates.
 
 ### Internal Transitions
 
@@ -152,8 +156,8 @@ When multiple guarded direct transitions exist on a state, they are evaluated in
 Direct transition actions and guards have no event parameters:
 
 ```rust,ignore
-fn action_name(&mut self);
-fn guard_name(&self) -> bool;
+fn action_name(&mut self, source_data: &mut Self::SourceData) -> Self::TargetData;
+fn guard_name(&self, source_data: &Self::SourceData) -> bool;
 ```
 
 ### Exit / Final States
@@ -161,7 +165,7 @@ fn guard_name(&self) -> bool;
 A transition to the `[*]` final pseudo-state ends the enclosing region. Its meaning depends on where the source lives:
 
 ```puml
-' Top level: the whole FSM terminates. active_state() returns None afterwards.
+' Top level: the whole FSM terminates. state_of(&fsm) returns None afterwards.
 Active --> [*] : Shutdown / Goodbye
 
 ' Substate: the composite region completes and hands off via the parent's completion transition.
@@ -172,10 +176,10 @@ state Working {
 Working --> Done
 ```
 
-- **Top-level `--> [*]`**: the FSM reaches its final state. `active_state()` returns `None` and further events are no-ops. The exit may be event-triggered (`--> [*] : Ev`) or event-less.
+- **Top-level `--> [*]`**: the FSM reaches its final state. `state_of(&fsm)` returns `None` and further events are no-ops. The exit may be event-triggered (`--> [*] : Ev`) or event-less.
 - **Substate `--> [*]`**: signals region completion. Instead of terminating, it fires the parent composite's **completion transition** (an unlabeled `Parent --> Target`), tearing down the region and handing off to `Target`.
 
-A composite can offer **guarded completion** targets — the substate exit fans out over every completion branch, and the first matching guard wins. A single unguarded branch acts as the default (`else`) and must come last:
+A composite can offer **guarded completion** targets — the substate exit fans out over every completion branch, and the first matching guard wins. A single unguarded branch acts as the default (`else`): it is tried after all guarded branches, whatever the declaration order:
 
 ```puml
 state Working {
@@ -273,6 +277,60 @@ Furthermore:
 - Internal transitions (no target) do not trigger any exit/enter actions
 - Self-transitions trigger both exit and enter actions (exit first, then enter)
 
+## State Data
+
+Every state has a data type that lives exactly as long as the state is active, plus there is a context shared by
+all states. Both are declared in the generated data trait `I{DiagramName}Data`; use `()` for states without data:
+
+```rust,ignore
+impl IClientData for ClientActions {
+    type Context = Stats;               // shared, read from outside via client::context(&fsm)
+    type DisconnectedData = Disconnected;
+    type ReconnectingData = Reconnecting;
+    type ReconnectingConnectingData = ();
+    type ReconnectingBackoffData = Backoff;
+    type ConnectedData = Connected;
+}
+
+// the actions own the context and hand it out via std's AsRef
+impl AsRef<Stats> for ClientActions {
+    fn as_ref(&self) -> &Stats { &self.stats }
+}
+```
+
+**Creation:** a state's data is created on entering it
+
+- by the action of the transition into it, which returns the data:
+  `fn open(&mut self, reconnecting: &mut Reconnecting, ..., params: Socket) -> Connected`
+- for the initial state by the caller: `client::start(actions, data)`, or `client::start_default(actions)` if the
+  data implements `Default`
+- by `Default` otherwise (transitions without action, initial substates, states entered on the way to a deeper
+  target). The generated trait then requires `Default` for that data type.
+
+The data is dropped when its state is exited, so it never goes stale.
+
+**Access:** every action and guard gets `&mut` (guards `&`) to the data of the state it belongs to and of all its
+superstates, outermost first — for a transition that is its source state. So an action can only touch the data of
+the states it runs in, checked at compile time. A method name used in several places gets only the data common to
+all of them (e.g. a guard shared by several top level states gets none).
+
+**Reading from outside:** accessors are free functions of the generated module (so they can't clash with event
+methods):
+
+```rust,ignore
+client::state_of(&fsm)                  // Option<&ClientStates<_>>, the active states with their data
+client::state_of(&fsm).map(|s| s.id())  // Option<ClientState>, the id of the innermost active state
+client::context(&fsm)       // &Stats
+```
+
+`ClientStates` lists the top level states. Each variant holds the state's struct, named like the state's id: its
+`data` and, for a composite, its active `substate` (the enum of its substates, `Option` of it if it has no initial
+substate), e.g.
+`ClientStates::Reconnecting(Reconnecting { data, substate: ReconnectingStates::Backoff(backoff) })`.
+
+See the [state_data example](https://github.com/TobTheRock/phytofsm/blob/main/examples/state_data.rs) for a
+complete reconnecting client.
+
 ## Generated Code
 
 When you use `generate_fsm!("path/to/diagram.puml")`, the macro generates various traits, enums, and structs based on your PlantUML diagram name and elements. Here's how they are named:
@@ -293,9 +351,15 @@ The following is generated:
 |---------------|----------------|-------------|
 | **FSM Struct** | `{DiagramName}` | Main state machine struct (UpperCamelCase) |
 | **Event Parameters Trait** | `I{DiagramName}EventParams` | Trait defining event parameter types |
-| **Actions Trait** | `I{DiagramName}Actions` | Trait defining action methods |
-| **State ID Enum** | `{DiagramName}State` | Enum returned by `current_state()` |
+| **Data Trait** | `I{DiagramName}Data` | Shared `Context` and one data type per state |
+| **Actions Trait** | `I{DiagramName}Actions` | Trait defining action methods, requires the other two traits and `AsRef<Context>` |
+| **State ID Enum** | `{DiagramName}State` | Id of the innermost active state, returned by `{DiagramName}States::id()` |
+| **States Enum** | `{DiagramName}States` | Active states with their data, returned by `state_of(&fsm)` |
+| **Substates Enum** | `{QualifiedState}States` | Substates of a composite state with their data |
+| **State Struct** | `{QualifiedState}` | A state's `data` and, for composites, its active `substate` |
 | **Module** | `{diagram_name}` | Generated module name (snake_case) |
+
+The module also contains the free functions `start`, `start_default`, `state_of` and `context`.
 
 ### Events and Actions
 
@@ -306,6 +370,8 @@ From the elements given by the custom syntax the following is derived:
 | **Event** | Method name of the FSM Struct | snake_case of event name |
 | **Event** | Parameter type | `{EventName}Params` |
 | **Action** (Transition/Enter/Exit) | Method name of the Actions Trait | snake_case of action name |
+| **State** | Data type | `{QualifiedState}Data`, e.g. `SummerScorchingData` for `Summer::Scorching` |
+| **State** | Variant of the (sub)states enum | UpperCamelCase of the state name |
 | **State** | State name | Preserved as written in PlantUML |
 
 ### Custom Naming Templates
@@ -385,51 +451,79 @@ generate_fsm!(
 ### 3. Implement your actions
 
 ```rust,ignore
-use plant_fsm::{IPlantFsmActions, IPlantFsmEventParams, NoEventData};
+use plant_fsm::{IPlantFsmActions, IPlantFsmData, IPlantFsmEventParams, NoEventData};
 
-struct PlantActions;
+type Time = std::time::SystemTime;
+
+#[derive(Default)]
+struct PlantActions {
+    heat_waves: u32, // shared context
+}
 
 impl IPlantFsmEventParams for PlantActions {
-    type TimeAdvancesParams = std::time::SystemTime;
+    type TimeAdvancesParams = Time;
     type TemperatureRisesParams = NoEventData;
     type TemperatureDropsParams = NoEventData;
 }
 
+impl IPlantFsmData for PlantActions {
+    type Context = u32;
+    type WinterData = ();
+    type WinterFreezingData = ();
+    type WinterMildData = ();
+    type SpringData = ();
+    type SpringChillyData = ();
+    type SpringWarmData = ();
+    type SummerData = Time; // when the summer started
+    type SummerBalmyData = ();
+    type SummerScorchingData = u32; // combustions during this heat wave
+    type AutumnData = ();
+}
+
+impl AsRef<u32> for PlantActions {
+    fn as_ref(&self) -> &u32 {
+        &self.heat_waves
+    }
+}
+
 impl IPlantFsmActions for PlantActions {
-    // Transition actions
-    fn start_blooming(&mut self, time: Self::TimeAdvancesParams) {
+    // Transition actions get the source state's data and return the target state's data
+    fn start_blooming(&mut self, _spring: &mut (), time: Time) -> Time {
         println!("Started blooming at {:?}", time);
+        time
     }
 
-    fn ripen_fruit(&mut self, _: Self::TimeAdvancesParams) {
-        println!("Fruit is ripening");
+    fn ripen_fruit(&mut self, summer_start: &mut Time, _: Time) {
+        println!("Fruit is ripening, summer started at {:?}", summer_start);
     }
 
-    fn drop_petals(&mut self, _: Self::TimeAdvancesParams) {
+    fn drop_petals(&mut self, _autumn: &mut (), _: Time) {
         println!("Dropping petals");
     }
 
     // Internal transition action (no exit/enter triggered)
-    fn spontaneous_combustion(&mut self, _: Self::TemperatureRisesParams) {
-        println!("Too hot! Spontaneous combustion!");
+    fn spontaneous_combustion(&mut self, _summer: &mut Time, combustions: &mut u32, _: NoEventData) {
+        *combustions += 1;
+        println!("Too hot! Spontaneous combustion #{combustions}!");
     }
 
     // Enter actions
-    fn winter_is_coming(&mut self) {
+    fn winter_is_coming(&mut self, _winter: &mut ()) {
         println!("Brace yourselves, winter is coming!");
     }
 
-    fn start_heat_wave(&mut self) {
+    fn start_heat_wave(&mut self, _summer: &mut Time, _combustions: &mut u32) {
+        self.heat_waves += 1;
         println!("Heat wave starting!");
     }
 
     // Exit actions
-    fn end_heat_wave(&mut self) {
-        println!("Heat wave ending, cooling down...");
+    fn end_heat_wave(&mut self, _summer: &mut Time, combustions: &mut u32) {
+        println!("Heat wave ending after {combustions} combustions, cooling down...");
     }
 
-    // Guards
-    fn enough_time_passed(&self, _: &Self::TimeAdvancesParams) -> bool {
+    // Guards: shared by all seasons, so they get no state data
+    fn enough_time_passed(&self, _: &Time) -> bool {
         true // your logic here
     }
 }
@@ -439,9 +533,9 @@ impl IPlantFsmActions for PlantActions {
 
 ```rust,ignore
 fn main() {
-    let actions = PlantActions;
-    // Creating the FSM triggers winter_is_coming() enter action
-    let mut fsm = plant_fsm::start(actions);
+    let actions = PlantActions::default();
+    // Creating the FSM triggers winter_is_coming() enter action, Winter's data is `()`
+    let mut fsm = plant_fsm::start_default(actions);
 
     // Transition within Winter: Freezing -> Mild
     fsm.temperature_rises(());
@@ -455,5 +549,9 @@ fn main() {
 
     // Leave Scorching (triggers end_heat_wave), go to Balmy
     fsm.temperature_drops(());
+
+    // Read state and shared context from outside
+    assert_eq!(plant_fsm::state_of(&fsm).map(|s| s.id()), Some(plant_fsm::PlantFsmState::SummerBalmy));
+    assert_eq!(plant_fsm::context(&fsm), &1);
 }
 ```
