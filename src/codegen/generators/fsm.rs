@@ -1,29 +1,35 @@
 use crate::codegen::{GenerationContext, extract};
 
 pub fn generate_fsm(ctx: &GenerationContext) -> proc_macro2::TokenStream {
+    let machine = generate_machine(ctx);
+    let internals = generate_internals(ctx);
+    quote::quote! {
+        #machine
+        #internals
+    }
+}
+
+/// The public machine: struct, start, accessors and event methods.
+fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let fsm = &ctx.idents.fsm;
     let fsm_inner = &ctx.idents.fsm_inner;
     let action = &ctx.idents.action_trait;
-    let state_node = &ctx.idents.state_node_enum;
-    let state_id_enum = &ctx.idents.state_id_enum;
+    let states_enum = &ctx.idents.states_enum;
     let event_enum = &ctx.idents.event_enum;
     let event_params_trait = &ctx.idents.event_params_trait;
-
-    let deferred_field = &ctx.deferred.fsm_field;
-    let deferred_init = &ctx.deferred.fsm_init_field;
-
-    let fsm_struct = quote::quote! {
-        struct #fsm_inner<A: #action> {
-            actions: A,
-            current_state: #state_node<A>,
-            #deferred_field
-        }
-        pub struct #fsm<A: #action>(#fsm_inner<A>);
-    };
-
-    let trigger_event = generate_trigger_event(ctx);
-
+    let region = &ctx.idents.region_enum;
     let entry_method = &ctx.deferred.entry_method;
+
+    let initial = ctx.fsm.initial_state();
+    let initial_data = initial.data_type_ident();
+    let initial_doc = format!(
+        "Starts the machine in `{}` with the given data. This may already trigger actions.",
+        initial.key()
+    );
+    let initial_default_doc = format!(
+        "Starts the machine in `{}` with default data. This may already trigger actions.",
+        initial.key()
+    );
 
     let methods = extract::events(ctx.fsm).map(|event| {
         let fn_ident = event.method_ident();
@@ -38,122 +44,199 @@ pub fn generate_fsm(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         }
     });
 
-    let log_stmt = ctx.log_level.map(|log_level| {
-        let level = log_level_token(log_level);
-        let log_transition = format!("{}: {{}} -[direct]-> {{}}, entering {{}}", ctx.fsm.name());
-        quote::quote! {
-            ::log::log!(#level, #log_transition, self.current_state, transition_state, enter_state);
-        }
-    });
+    quote::quote! {
+        pub struct #fsm<A: #action>(#fsm_inner<A>);
 
-    let direct_transition_body = quote::quote! {
-        while let Some(transition_state) = self.current_state.direct_transition(&mut self.actions) {
-            let enter_state = transition_state.resolve_enter_state();
-            #log_stmt
-            self.change_state(enter_state);
+        #[doc = #initial_doc]
+        pub fn start<A: #action>(actions: A, initial: A::#initial_data) -> #fsm<A> {
+            #fsm(#fsm_inner::start(actions, initial))
         }
-    };
 
-    let common_impl = quote::quote! {
-        impl<A> #fsm_inner<A>
+        #[doc = #initial_default_doc]
+        pub fn start_default<A: #action>(actions: A) -> #fsm<A>
         where
-            A: #action,
+            A::#initial_data: Default,
         {
-            fn start(actions: A) -> Self {
-                let mut fsm = Self {
-                    actions,
-                    current_state: #state_node::init(),
-                    #deferred_init
-                };
-                fsm.try_direct_transition();
-                fsm
-            }
+            start(actions, Default::default())
+        }
 
-            fn change_state(&mut self, next_state: #state_node<A>) {
-                self.current_state.exit(&mut self.actions, &next_state);
-                next_state.enter(&mut self.actions, &self.current_state);
-                self.current_state = next_state;
-            }
+        // Accessors are free functions rather than methods, so they can't clash with the event
+        // methods of the machine.
 
-            fn try_direct_transition(&mut self) {
-                #direct_transition_body
+        #[doc = "Returns the active states with their data. If the FSM has ended None is returned."]
+        pub fn state_of<A: #action>(fsm: &#fsm<A>) -> Option<&#states_enum<A>> {
+            match &fsm.0.state {
+                #region::Active(state) => Some(state),
+                #region::Final => None,
             }
+        }
+
+        #[doc = "Returns the shared context, without access to the actions"]
+        pub fn context<A: #action>(fsm: &#fsm<A>) -> &A::Context {
+            fsm.0.actions.as_ref()
         }
 
         impl<A> #fsm<A>
         where
             A: #action,
         {
-            #[doc = "Returns the currently active state. If the FSM was not started or has ended None is returned."]
-            pub fn active_state(&self) -> Option<#state_id_enum> {
-                self.0.current_state.id()
-            }
-
             #(#methods)*
         }
-
-        pub fn start<A: #action>(actions: A) -> #fsm<A> {
-            #fsm(#fsm_inner::start(actions))
-        }
-    };
-
-    quote::quote! {
-        #fsm_struct
-        #common_impl
-        #trigger_event
     }
 }
 
-fn generate_trigger_event(ctx: &GenerationContext) -> proc_macro2::TokenStream {
+/// The machine's internals: the region holding the state, the outcome of a transition and the
+/// event loop running transitions.
+fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let fsm_inner = &ctx.idents.fsm_inner;
     let action = &ctx.idents.action_trait;
+    let states_enum = &ctx.idents.states_enum;
     let event_enum = &ctx.idents.event_enum;
+    let region = &ctx.idents.region_enum;
+    let outcome = &ctx.idents.outcome_enum;
 
-    // Two holes: the name must be captured before `transition` consumes the event, the log call
-    // needs the transition's outcome.
-    let (capture_event_name, log_stmt) = match ctx.log_level {
-        Some(log_level) => {
-            let level = log_level_token(log_level);
-            let log_transition = format!("{}: {{}} -[{{}}]-> {{}}, entering {{}}", ctx.fsm.name());
-            (
-                quote::quote! { let event_name = format!("{}", event); },
-                quote::quote! {
-                    ::log::log!(#level, #log_transition,
-                        self.current_state, event_name, transition_state, enter_state);
-                },
-            )
-        }
-        None => Default::default(),
-    };
-
-    let event_body = quote::quote! {
-        #capture_event_name
-        if let Some(transition_state) = self.current_state.transition(event, &mut self.actions) {
-            let enter_state = transition_state.resolve_enter_state();
-            #log_stmt
-            self.change_state(enter_state);
-            return true;
-        }
-        false
-    };
-
+    let deferred_field = &ctx.deferred.fsm_field;
+    let deferred_init = &ctx.deferred.fsm_init_field;
     let entry_point = &ctx.deferred.entry_point;
+    let initial = ctx.fsm.initial_state();
+    let initial_data = initial.data_type_ident();
+    let initial_variant = initial.variant_ident();
+    let initial_struct = initial.struct_ident();
+    let (capture_event, log_event, log_direct) = log_statements(ctx);
 
     quote::quote! {
+        // A region is either in one of its states or has reached its final state. The machine is
+        // the top-level region. Kept apart from the diagram's states, so `Final` can't clash with
+        // a state name. `Final` is also the placeholder while a transition is in progress.
+        enum #region<S> {
+            Active(S),
+            Final,
+        }
+
+        // Outcome of handling an event: the state is moved through the handler and handed back
+        #[allow(dead_code)]
+        enum #outcome<A: #action> {
+            // ignored or internal transition
+            Unchanged(#states_enum<A>),
+            // external transition, may enable direct transitions
+            Changed(#states_enum<A>),
+            // the machine reached its final state
+            Ended,
+        }
+
+        struct #fsm_inner<A: #action> {
+            actions: A,
+            state: #region<#states_enum<A>>,
+            #deferred_field
+        }
+
         impl<A> #fsm_inner<A>
         where
             A: #action,
         {
+            fn start(mut actions: A, initial: A::#initial_data) -> Self {
+                let state = #states_enum::#initial_variant(#initial_struct::enter(&mut actions, initial));
+                let mut fsm = Self {
+                    actions,
+                    state: #region::Active(state),
+                    #deferred_init
+                };
+                fsm.try_direct_transition();
+                fsm
+            }
+
+            // --- Events ---
+
             #entry_point
 
             fn try_event_based_transition(&mut self, event: #event_enum<A>) -> bool {
-                #event_body
+                let Some(state) = self.take_state() else {
+                    return false;
+                };
+                #capture_event
+                let outcome = Self::transition(&mut self.actions, state, event);
+                let changed = self.apply(outcome);
+                #log_event
+                changed
+            }
+
+            // --- Direct transitions ---
+
+            fn try_direct_transition(&mut self) {
+                while let Some(state) = self.take_state() {
+                    let from = state.id();
+                    let outcome = Self::direct_transition(&mut self.actions, state);
+                    if !self.apply(outcome) {
+                        return;
+                    }
+                    #log_direct
+                }
+            }
+
+            // --- State handling ---
+
+            // Moves the state out for a transition, leaving `Final` behind until it is put back.
+            // None if the machine has ended.
+            fn take_state(&mut self) -> Option<#states_enum<A>> {
+                match std::mem::replace(&mut self.state, #region::Final) {
+                    #region::Active(state) => Some(state),
+                    #region::Final => None,
+                }
+            }
+
+            // Puts the outcome of a transition back, returns whether the state changed.
+            fn apply(&mut self, outcome: #outcome<A>) -> bool {
+                match outcome {
+                    #outcome::Unchanged(state) => {
+                        self.state = #region::Active(state);
+                        false
+                    }
+                    #outcome::Changed(state) => {
+                        self.state = #region::Active(state);
+                        true
+                    }
+                    #outcome::Ended => true,
+                }
             }
         }
     }
 }
 
-fn log_level_token(level: log::Level) -> proc_macro2::TokenStream {
+/// Logging of transitions, empty without a log level.
+fn log_statements(
+    ctx: &GenerationContext,
+) -> (
+    proc_macro2::TokenStream,
+    proc_macro2::TokenStream,
+    proc_macro2::TokenStream,
+) {
+    let Some(level) = ctx.log_level else {
+        return Default::default();
+    };
+    let level = log_level_token(level);
+    let region = &ctx.idents.region_enum;
+    let log_event = format!("{}: {{}} -[{{}}]-> {{}}", ctx.fsm.name());
+    let log_direct = format!("{}: {{}} -[direct]-> {{}}", ctx.fsm.name());
+    let current = quote::quote! {
+        match &self.state {
+            #region::Active(state) => state.id().to_string(),
+            #region::Final => "[*]".to_string(),
+        }
+    };
+    (
+        quote::quote! { let (from, event_name) = (state.id(), event.to_string()); },
+        quote::quote! {
+            if changed {
+                ::log::log!(#level, #log_event, from, event_name, #current);
+            }
+        },
+        quote::quote! {
+            ::log::log!(#level, #log_direct, from, #current);
+        },
+    )
+}
+
+pub fn log_level_token(level: log::Level) -> proc_macro2::TokenStream {
     match level {
         log::Level::Error => quote::quote! {log::Level::Error},
         log::Level::Warn => quote::quote! {log::Level::Warn},

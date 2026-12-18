@@ -12,4 +12,9 @@ pub enum Error {
     Validation(#[from] crate::fsm::BuildError),
     #[error("Naming template error: {0}")]
     NamingTemplate(String),
+    #[error(
+        "Two generated items would be named `{name}`, e.g. a state named like the FSM. Rename the \
+         state or change the naming template."
+    )]
+    GeneratedNameClash { name: String },
 }

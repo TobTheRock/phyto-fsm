@@ -31,6 +31,19 @@ fn build_internal_names_fsm() -> Result<UmlFsm> {
     builder.build()
 }
 
+fn build_internal_type_names_fsm() -> Result<UmlFsm> {
+    let mut builder = UmlFsmBuilder::new("Step");
+    builder.add_transition(TransitionParameters::Enter { target: "Region" });
+    builder.add_transition(TransitionParameters::Event {
+        source: "Region",
+        target: "Final",
+        event: Event("Event".into()),
+        action: None,
+        guard: None,
+    });
+    builder.build()
+}
+
 impl FsmTestData {
     pub fn misc() -> Self {
         let path = get_adjacent_file_path(file!(), "internal_names.puml");
@@ -38,6 +51,16 @@ impl FsmTestData {
             name: "internal_names",
             content: include_str!("./internal_names.puml"),
             parsed: build_internal_names_fsm().expect("Failed to create expected FSM"),
+            path,
+        }
+    }
+
+    pub fn internal_type_names() -> Self {
+        let path = get_adjacent_file_path(file!(), "internal_type_names.puml");
+        Self {
+            name: "internal_type_names",
+            content: include_str!("./internal_type_names.puml"),
+            parsed: build_internal_type_names_fsm().expect("Failed to create expected FSM"),
             path,
         }
     }

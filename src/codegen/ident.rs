@@ -10,24 +10,48 @@ pub struct Idents {
     pub module: proc_macro2::Ident,
     pub event_params_trait: proc_macro2::Ident,
     pub event_enum: proc_macro2::Ident,
+    pub data_trait: proc_macro2::Ident,
     pub action_trait: proc_macro2::Ident,
-    pub real_state_struct: proc_macro2::Ident,
-    pub state_node_enum: proc_macro2::Ident,
     pub state_id_enum: proc_macro2::Ident,
+    pub states_enum: proc_macro2::Ident,
+    pub region_enum: proc_macro2::Ident,
+    pub outcome_enum: proc_macro2::Ident,
 }
 
+impl Idents {
+    /// The items generated independently of the diagram's states.
+    pub fn generated_items(&self) -> Vec<proc_macro2::Ident> {
+        vec![
+            self.fsm.clone(),
+            self.fsm_inner.clone(),
+            self.event_params_trait.clone(),
+            self.event_enum.clone(),
+            self.data_trait.clone(),
+            self.action_trait.clone(),
+            self.state_id_enum.clone(),
+            self.states_enum.clone(),
+            self.region_enum.clone(),
+            self.outcome_enum.clone(),
+            quote::format_ident!("NoEventData"),
+        ]
+    }
+}
+
+// Internal items are prefixed with the FSM name, so they can't clash with it
 impl From<RenderedNames> for Idents {
     fn from(names: RenderedNames) -> Self {
         Self {
             fsm: quote::format_ident!("{}", names.fsm),
-            fsm_inner: quote::format_ident!("FsmInner"),
+            fsm_inner: quote::format_ident!("{}Inner", names.fsm),
             module: quote::format_ident!("{}", names.module),
             event_params_trait: quote::format_ident!("{}", names.event_params_trait),
-            event_enum: quote::format_ident!("Event"),
+            event_enum: quote::format_ident!("{}Event", names.fsm),
+            data_trait: quote::format_ident!("{}", names.data_trait),
             action_trait: quote::format_ident!("{}", names.action_trait),
-            real_state_struct: quote::format_ident!("RealState"),
-            state_node_enum: quote::format_ident!("StateNode"),
             state_id_enum: quote::format_ident!("{}", names.state_id_enum),
+            states_enum: quote::format_ident!("{}", names.states_enum),
+            region_enum: quote::format_ident!("{}Region", names.fsm),
+            outcome_enum: quote::format_ident!("{}Outcome", names.fsm),
         }
     }
 }

@@ -1,8 +1,11 @@
+mod calls;
 mod deferred;
 mod extract;
 mod generators;
 mod ident;
 mod naming;
+mod signatures;
+mod tree;
 
 pub use naming::NamingTemplate;
 
@@ -18,21 +21,25 @@ pub struct Options<'a> {
 
 pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCode> {
     let idents: ident::Idents = options.naming.render(fsm.name())?.into();
-    let deferred = deferred::DeferredEventsCodegen::new(&fsm, &idents);
+    let deferred = deferred::DeferredEventsCodegen::new(&fsm, &idents, options.log_level);
+    tree::check_generated_names(&fsm, &idents)?;
+    let methods = signatures::methods(&fsm);
     let ctx = GenerationContext {
         fsm: &fsm,
         deferred: &deferred,
         idents: &idents,
+        methods,
         log_level: options.log_level,
     };
 
     let event_params_trait = generators::generate_event_params_trait(&ctx);
+    let data_trait = generators::generate_data_trait(&ctx);
     let action_trait = generators::generate_action_trait(&ctx);
     let event_enum = generators::generate_event_enum(&ctx);
     let event_enum_display = generators::generate_event_enum_display(&ctx);
     let state_id_enum = generators::generate_state_id_enum(&ctx);
-    let state_struct = generators::generate_state_struct(&ctx);
-    let state_impl = generators::generate_state_impl(&ctx);
+    let states_enums = generators::generate_states_enums(&ctx);
+    let transitions = generators::generate_transitions(&ctx);
     let fsm = generators::generate_fsm(&ctx);
 
     let module_name = &idents.module;
@@ -40,13 +47,14 @@ pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCo
         mod #module_name {
             pub type NoEventData = ();
             #event_params_trait
+            #data_trait
             #action_trait
+            #state_id_enum
+            #states_enums
+            #fsm
             #event_enum
             #event_enum_display
-            #state_id_enum
-            #state_struct
-            #state_impl
-            #fsm
+            #transitions
         }
     })
 }
@@ -55,6 +63,7 @@ pub struct GenerationContext<'a> {
     pub fsm: &'a fsm::UmlFsm,
     pub deferred: &'a deferred::DeferredEventsCodegen,
     pub idents: &'a ident::Idents,
+    pub methods: Vec<signatures::Method<'a>>,
     pub log_level: Option<log::Level>,
 }
 
@@ -88,6 +97,23 @@ mod tests {
         for test_file in test_files {
             t.pass(&test_file);
         }
+    }
+
+    #[test]
+    fn state_named_like_the_fsm_is_rejected() {
+        use crate::fsm::{TransitionParameters, UmlFsmBuilder};
+        let mut builder = UmlFsmBuilder::new("Machine");
+        builder.add_transition(TransitionParameters::Enter { target: "Machine" });
+        let machine = builder.add_state("Machine");
+        builder.set_scope(Some(machine));
+        builder.add_transition(TransitionParameters::Enter { target: "Inner" });
+        let fsm = builder.build().unwrap();
+
+        let error = super::generate(fsm, Options::default()).unwrap_err();
+        assert!(
+            matches!(error, crate::error::Error::GeneratedNameClash { .. }),
+            "{error:?}"
+        );
     }
 
     #[test]

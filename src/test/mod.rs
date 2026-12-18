@@ -42,6 +42,7 @@ impl FsmTestData {
             Self::guarded_completion(),
             Self::four_seasons(),
             Self::misc(),
+            Self::internal_type_names(),
             Self::guards(),
             Self::internal_transitions(),
             Self::same_name_substates(),

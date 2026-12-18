@@ -2,21 +2,20 @@ use crate::fsm;
 
 use super::ident;
 
+/// The parts of the FSM that only exist if any state defers events.
 pub struct DeferredEventsCodegen {
-    pub state_field: proc_macro2::TokenStream,
-    pub state_clone_field: proc_macro2::TokenStream,
+    pub enabled: bool,
     pub fsm_field: proc_macro2::TokenStream,
     pub fsm_init_field: proc_macro2::TokenStream,
     pub entry_method: proc_macro2::Ident,
     pub entry_point: proc_macro2::TokenStream,
-    event_enum: Option<proc_macro2::Ident>,
 }
 
 impl DeferredEventsCodegen {
-    pub fn new(fsm: &fsm::UmlFsm, idents: &ident::Idents) -> Self {
+    pub fn new(fsm: &fsm::UmlFsm, idents: &ident::Idents, log_level: Option<log::Level>) -> Self {
         let has_deferred = fsm.states().any(|s| s.deferred_events().next().is_some());
         if has_deferred {
-            Self::enabled(idents)
+            Self::enabled(idents, Self::log_deferral(fsm, log_level))
         } else {
             Self::disabled(idents)
         }
@@ -25,8 +24,7 @@ impl DeferredEventsCodegen {
     fn disabled(idents: &ident::Idents) -> Self {
         let event_enum = &idents.event_enum;
         Self {
-            state_field: quote::quote! {},
-            state_clone_field: quote::quote! {},
+            enabled: false,
             fsm_field: quote::quote! {},
             fsm_init_field: quote::quote! {},
             entry_method: quote::format_ident!("trigger_event"),
@@ -36,15 +34,23 @@ impl DeferredEventsCodegen {
                     self.try_direct_transition();
                 }
             },
-            event_enum: None,
         }
     }
 
-    fn enabled(idents: &ident::Idents) -> Self {
+    fn log_deferral(fsm: &fsm::UmlFsm, log_level: Option<log::Level>) -> proc_macro2::TokenStream {
+        let Some(level) = log_level else {
+            return quote::quote! {};
+        };
+        let level = super::generators::log_level_token(level);
+        let message = format!("{}: deferring event {{}}", fsm.name());
+        quote::quote! { ::log::log!(#level, #message, event); }
+    }
+
+    fn enabled(idents: &ident::Idents, log_deferral: proc_macro2::TokenStream) -> Self {
         let event_enum = &idents.event_enum;
+        let region = &idents.region_enum;
         Self {
-            state_field: quote::quote! { defer_event: fn(event: &#event_enum<A>) -> bool, },
-            state_clone_field: quote::quote! { defer_event: self.defer_event, },
+            enabled: true,
             fsm_field: quote::quote! { deferred_events: std::collections::VecDeque<#event_enum<A>>, },
             fsm_init_field: quote::quote! { deferred_events: std::collections::VecDeque::new(), },
             entry_method: quote::format_ident!("run_event_loop"),
@@ -68,7 +74,12 @@ impl DeferredEventsCodegen {
                 }
 
                 fn try_defer_event(&mut self, event: #event_enum<A>) -> Option<#event_enum<A>> {
-                    if self.current_state.defer_event(&event) {
+                    let defer = match &self.state {
+                        #region::Active(state) => Self::defer_event(state, &event),
+                        #region::Final => false,
+                    };
+                    if defer {
+                        #log_deferral
                         self.deferred_events.push_back(event);
                         None
                     } else {
@@ -76,51 +87,6 @@ impl DeferredEventsCodegen {
                     }
                 }
             },
-            event_enum: Some(event_enum.clone()),
         }
-    }
-
-    pub fn state_node_defer_event_method(
-        &self,
-        state_node: &proc_macro2::Ident,
-    ) -> proc_macro2::TokenStream {
-        let event_enum = match &self.event_enum {
-            Some(e) => e,
-            None => return quote::quote! {},
-        };
-        quote::quote! {
-            fn defer_event(&self, event: &#event_enum<A>) -> bool {
-                match self {
-                    #state_node::Real(real) => (real.defer_event)(event),
-                    #state_node::Initial { .. } => false,
-                    #state_node::Exit() => false,
-                }
-            }
-        }
-    }
-
-    pub fn state_field_value(&self, state: &fsm::State<'_>) -> proc_macro2::TokenStream {
-        let event_enum = match &self.event_enum {
-            Some(e) => e,
-            None => return quote::quote! {},
-        };
-
-        let deferred: Vec<_> = state.deferred_events().collect();
-        let defer_fn = if deferred.is_empty() {
-            quote::quote! { |_event| false }
-        } else {
-            let match_arms = deferred.iter().map(|event| {
-                let event_ident = event.ident();
-                quote::quote! { #event_enum::#event_ident(_) => true, }
-            });
-            quote::quote! {
-                |event| match event {
-                    #(#match_arms)*
-                    _ => false,
-                }
-            }
-        };
-
-        quote::quote! { defer_event: #defer_fn, }
     }
 }
