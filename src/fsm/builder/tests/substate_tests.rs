@@ -141,6 +141,43 @@ fn add_substate_transition_creates_substates() {
     assert_eq!(find_state(&fsm, "Parent").substates().count(), 2);
 }
 
+#[test]
+fn fsm_eq_distinguishes_state_nesting() {
+    let mut nested = builder_with_enter();
+    add_state_with_substate(&mut nested, "Parent", "Child", false);
+
+    let mut flat = builder_with_enter();
+    flat.add_state("Parent");
+    flat.add_state("Child");
+
+    assert_ne!(nested.build().unwrap(), flat.build().unwrap());
+}
+
+#[test]
+fn fsm_eq_distinguishes_transition_parent() {
+    let build_with_self_transition_in = |parent_index: usize| {
+        let mut builder = builder_with_enter();
+        let parents = [
+            add_state_with_substate(&mut builder, "Parent1", "Child", false).0,
+            add_state_with_substate(&mut builder, "Parent2", "Child", false).0,
+        ];
+        builder.set_scope(Some(parents[parent_index]));
+        builder.add_transition(TransitionParameters::Event {
+            source: "Child",
+            target: "Child",
+            event: Event("Go".into()),
+            action: None,
+            guard: None,
+        });
+        builder.build().unwrap()
+    };
+
+    assert_ne!(
+        build_with_self_transition_in(0),
+        build_with_self_transition_in(1)
+    );
+}
+
 fn builder_with_enter() -> UmlFsmBuilder {
     let mut builder = UmlFsmBuilder::new("TestFSM");
     builder.add_transition(TransitionParameters::Enter { target: "Start" });

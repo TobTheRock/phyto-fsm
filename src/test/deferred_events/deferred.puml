@@ -25,9 +25,10 @@ StateD -> StateB
 ' Substate inherits deferring from parent
 state StateE {
   StateE: GoToA /defer
+  [*] --> StateF
   state StateF : entry / EnterStateF
-  StateF -> StateB: GoToBFromF
 }
+StateF -> StateB: GoToBFromF
 
 
 @enduml

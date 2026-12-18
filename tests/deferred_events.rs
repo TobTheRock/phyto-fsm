@@ -19,7 +19,7 @@ mock! {
     DeferredEventsActions {}
     impl IDeferredEventsActions for DeferredEventsActions {
         fn enter_state_a(&mut self, state_a: &mut ());
-        fn enter_state_b(&mut self, state_e: &mut (), state_b: &mut ());
+        fn enter_state_b(&mut self, state_b: &mut ());
         fn enter_state_c(&mut self, state_c: &mut ());
         fn enter_state_d(&mut self, state_d: &mut ());
         fn enter_state_f(&mut self, state_e: &mut (), state_f: &mut ());
@@ -42,9 +42,8 @@ impl IDeferredEventsData for MockDeferredEventsActions {
     type StateCData = ();
     type StateDData = ();
     type StateEData = ();
+    type StateBData = ();
     type StateEStateFData = ();
-    // The parser defines `StateB` inside `StateE`, where `StateF -> StateB` first mentions it
-    type StateEStateBData = ();
 }
 
 impl AsRef<()> for MockDeferredEventsActions {
@@ -58,7 +57,7 @@ fn deferred_event_fires_after_leaving_deferring_state() {
     let mut actions = MockDeferredEventsActions::new();
 
     actions.expect_enter_state_a().returning(|_| ()).times(2); // once on start, once when deferred GoToA fires
-    actions.expect_enter_state_b().returning(|_, _| ()).times(1); // GoToB transitions to StateB
+    actions.expect_enter_state_b().returning(|_| ()).times(1); // GoToB transitions to StateB
     actions.expect_enter_state_c().never();
     actions.expect_enter_state_d().never();
 
@@ -77,7 +76,7 @@ fn event_is_redeferred() {
     let mut actions = MockDeferredEventsActions::new();
 
     actions.expect_enter_state_a().returning(|_| ()).times(2); // once on start, once when deferred GoToA finally fires
-    actions.expect_enter_state_b().returning(|_, _| ()).times(1); // GoToBFromC transitions StateC -> StateB
+    actions.expect_enter_state_b().returning(|_| ()).times(1); // GoToBFromC transitions StateC -> StateB
     actions.expect_enter_state_c().returning(|_| ()).times(1); // GoToC transitions StateA -> StateC
     actions.expect_enter_state_d().never();
 
@@ -98,7 +97,7 @@ fn deferred_event_fires_after_direct_transition() {
     let mut actions = MockDeferredEventsActions::new();
 
     actions.expect_enter_state_a().returning(|_| ()).times(2); // once on start, once when deferred GoToA fires
-    actions.expect_enter_state_b().returning(|_, _| ()).times(1); // direct transition StateD -> StateB
+    actions.expect_enter_state_b().returning(|_| ()).times(1); // direct transition StateD -> StateB
     actions.expect_enter_state_c().never();
     actions.expect_enter_state_d().returning(|_| ()).times(1); // GoToD transitions StateA -> StateD
 
@@ -117,7 +116,7 @@ fn substate_inherits_defer() {
     let mut actions = MockDeferredEventsActions::new();
 
     actions.expect_enter_state_a().returning(|_| ()).times(2); // once on start, once when deferred GoToA fires
-    actions.expect_enter_state_b().returning(|_, _| ()).times(1); //  transition//  StateF -> StateB
+    actions.expect_enter_state_b().returning(|_| ()).times(1); //  transition//  StateF -> StateB
     actions.expect_enter_state_c().never();
     actions.expect_enter_state_d().never();
     actions.expect_enter_state_f().returning(|_, _| ()).times(1); // transitions StateA -> StateF

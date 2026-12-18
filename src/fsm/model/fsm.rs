@@ -80,17 +80,18 @@ impl UmlFsm {
     fn enter_states_eq(&self, other: &Self) -> bool {
         let self_enter = self.enter_state();
         let other_enter = other.enter_state();
-        self_enter.name() == other_enter.name() && self_enter.is_enter() == other_enter.is_enter()
+        self_enter.qualified_name("::") == other_enter.qualified_name("::")
+            && self_enter.is_enter() == other_enter.is_enter()
     }
 
     fn states_eq(&self, other: &Self) -> bool {
         let self_states: HashSet<_> = self
             .states()
-            .map(|s| (s.name().to_string(), s.is_enter()))
+            .map(|s| (s.qualified_name("::"), s.is_enter()))
             .collect();
         let other_states: HashSet<_> = other
             .states()
-            .map(|s| (s.name().to_string(), s.is_enter()))
+            .map(|s| (s.qualified_name("::"), s.is_enter()))
             .collect();
         self_states == other_states
     }
@@ -168,7 +169,7 @@ fn transition_key(
     let target = match &t {
         // Distinct from `Internal` so an exit edge never dedups against an internal one.
         Transition::Final { .. } => Some("[*]".to_string()),
-        _ => t.destination().map(|d| d.name().to_string()),
+        _ => t.destination().map(|d| d.qualified_name("::")),
     };
     (
         target,

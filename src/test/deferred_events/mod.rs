@@ -7,6 +7,15 @@ use crate::{
 fn build_deferred_events_fsm() -> Result<UmlFsm> {
     let mut builder = UmlFsmBuilder::new("DeferredEvents");
 
+    // Composite StateE with initial substate StateF, built first like the parser does, so the
+    // top-level transitions below resolve `StateF` to `StateE::StateF`.
+    let state_e = builder.add_state("StateE");
+    builder.add_deferred_event("StateE", Event::from("GoToA"));
+    builder.set_scope(Some(state_e));
+    builder.add_transition(TransitionParameters::Enter { target: "StateF" });
+    builder.add_enter_action("StateF", Action::from("EnterStateF"));
+    builder.set_scope(None);
+
     builder.add_transition(TransitionParameters::Enter { target: "StateA" });
     builder.add_enter_action("StateA", Action::from("EnterStateA"));
     builder.add_state("StateB");
@@ -76,14 +85,6 @@ fn build_deferred_events_fsm() -> Result<UmlFsm> {
         action: None,
         guard: None,
     });
-
-    // Composite StateE with substate StateF
-    let state_e = builder.add_state("StateE");
-    builder.add_deferred_event("StateE", Event::from("GoToA"));
-
-    builder.set_scope(Some(state_e));
-    builder.add_state("StateF");
-    builder.set_scope(None);
 
     // StateF -> StateB on GoToBFromF
     builder.add_transition(TransitionParameters::Event {
