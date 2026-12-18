@@ -80,3 +80,29 @@ fn actions_with_pointers() {
     let number_ptr: *const i32 = &number as *const i32;
     fsm.go_to_a(number_ptr);
 }
+
+struct ActionsWithTypeMacros;
+impl ITestFsmEventParams for ActionsWithTypeMacros {
+    test_fsm::event_params! { type GoToAParams = u8; }
+}
+impl ITestFsmData for ActionsWithTypeMacros {
+    test_fsm::data_types! { type StateBData = u32; }
+}
+impl AsRef<()> for ActionsWithTypeMacros {
+    fn as_ref(&self) -> &() {
+        &()
+    }
+}
+impl ITestFsmActions for ActionsWithTypeMacros {
+    fn handle_go_to_b(&mut self, _state_a: &mut (), _event: ()) -> u32 {
+        42
+    }
+    fn handle_go_to_a(&mut self, _state_b: &mut u32, _event: u8) {}
+}
+
+#[test]
+fn type_macros_default_omitted_types() {
+    let mut fsm = test_fsm::start_default(ActionsWithTypeMacros);
+    fsm.go_to_b(());
+    fsm.go_to_a(7);
+}
