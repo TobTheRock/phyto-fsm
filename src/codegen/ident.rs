@@ -88,14 +88,6 @@ impl fsm::State<'_> {
     pub fn name_literal(&self) -> proc_macro2::Literal {
         proc_macro2::Literal::string(&self.qualified_name("::"))
     }
-
-    pub fn qualified_name(&self, separator: impl Into<String>) -> String {
-        let mut names: Vec<_> = std::iter::successors(Some(*self), |next| next.parent())
-            .map(|s| s.name().to_string())
-            .collect();
-        names.reverse();
-        names.join(&separator.into())
-    }
 }
 
 impl quote::ToTokens for fsm::State<'_> {

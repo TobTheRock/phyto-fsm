@@ -74,6 +74,15 @@ impl<'a> State<'a> {
         &self.node_data().name
     }
 
+    /// The state's name prefixed by its ancestors' names, joined by `separator`.
+    pub fn qualified_name(&self, separator: impl Into<String>) -> String {
+        let mut names: Vec<_> = std::iter::successors(Some(*self), |next| next.parent())
+            .map(|s| s.name().to_string())
+            .collect();
+        names.reverse();
+        names.join(&separator.into())
+    }
+
     /// Whether this state is the initial state of its scope (owns an [`Enter`] transition).
     ///
     /// [`Enter`]: TransitionData::Enter
