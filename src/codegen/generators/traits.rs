@@ -3,6 +3,15 @@ use crate::codegen::{GenerationContext, extract, tree};
 
 pub fn generate_event_params_trait(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let trait_ident = &ctx.idents.event_params_trait;
+    let type_idents: Vec<_> = extract::events(ctx.fsm)
+        .map(|event| event.params_ident())
+        .collect();
+    let types_macro = generate_types_macro(
+        quote::format_ident!("event_params"),
+        trait_ident,
+        "`NoEventData`",
+        &type_idents,
+    );
     let associated_types = extract::events(ctx.fsm).map(|event| {
         let type_ident = event.params_ident();
         let doc = format!("Parameter type carried by the `{}` event", event.ident());
@@ -17,6 +26,7 @@ pub fn generate_event_params_trait(ctx: &GenerationContext) -> proc_macro2::Toke
         pub trait #trait_ident {
             #(#associated_types)*
         }
+        #types_macro
     }
 }
 
@@ -35,6 +45,15 @@ pub fn generate_data_trait(ctx: &GenerationContext) -> proc_macro2::TokenStream 
     });
 
     let trait_ident = &ctx.idents.data_trait;
+    let type_idents: Vec<_> = std::iter::once(quote::format_ident!("Context"))
+        .chain(ctx.fsm.states().map(|state| state.data_type_ident()))
+        .collect();
+    let types_macro = generate_types_macro(
+        quote::format_ident!("data_types"),
+        trait_ident,
+        "`()`",
+        &type_idents,
+    );
     let trait_doc = format!(
         "Data types of `{}`, without any behaviour.\n\
          \n\
@@ -57,6 +76,42 @@ pub fn generate_data_trait(ctx: &GenerationContext) -> proc_macro2::TokenStream 
             type Context;
             #(#data_types)*
         }
+        #types_macro
+    }
+}
+
+/// A `macro_rules!` implementing every associated type of `trait_ident`: the ones named in its
+/// call as given (in any order), the rest as `()`. It forwards the trait's type names to
+/// `phyto_fsm::__default_types!`, which does the work.
+fn generate_types_macro(
+    macro_ident: proc_macro2::Ident,
+    trait_ident: &proc_macro2::Ident,
+    default_doc: &str,
+    type_idents: &[proc_macro2::Ident],
+) -> proc_macro2::TokenStream {
+    let doc = format!(
+        "Implements [`{trait_ident}`] with only the types you name, in any order; every other \
+         one is {default_doc}:\n\
+         \n\
+         ```ignore\n\
+         impl {trait_ident} for MyActions {{\n\
+         \x20   {macro_ident}! {{ type {example} = u32; }}\n\
+         }}\n\
+         ```",
+        example = type_idents
+            .last()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+    );
+    quote::quote! {
+        #[doc = #doc]
+        macro_rules! #macro_ident {
+            ($($types:tt)*) => {
+                ::phyto_fsm::__default_types! { [#(#type_idents),*] $($types)* }
+            };
+        }
+        #[allow(unused_imports)]
+        pub(crate) use #macro_ident;
     }
 }
 
