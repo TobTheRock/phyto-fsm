@@ -298,6 +298,25 @@ impl AsRef<Stats> for ClientActions {
 }
 ```
 
+To skip the `()` entries, the generated module has a macro per trait that implements every type you don't name
+as `()` (`NoEventData` for event parameters). Names can come in any order, and a misspelled name is a compile
+error:
+
+```rust,ignore
+impl IClientData for ClientActions {
+    client::data_types! {
+        type Context = Stats;
+        type ConnectedData = Connected;
+    }
+}
+
+impl IClientEventParams for ClientActions {
+    client::event_params! { type EstablishedParams = Socket; }
+}
+```
+
+The macros can only be used in the crate that calls `generate_fsm!`.
+
 **Creation:** a state's data is created on entering it
 
 - by the action of the transition into it, which returns the data:
@@ -359,7 +378,8 @@ The following is generated:
 | **State Struct** | `{QualifiedState}` | A state's `data` and, for composites, its active `substate` |
 | **Module** | `{diagram_name}` | Generated module name (snake_case) |
 
-The module also contains the free functions `start`, `start_default`, `state_of` and `context`.
+The module also contains the free functions `start`, `start_default`, `state_of` and `context`, and the
+macros `data_types!` and `event_params!` (see [State Data](#state-data)).
 
 ### Events and Actions
 
@@ -461,23 +481,17 @@ struct PlantActions {
 }
 
 impl IPlantFsmEventParams for PlantActions {
-    type TimeAdvancesParams = Time;
-    type TemperatureRisesParams = NoEventData;
-    type TemperatureDropsParams = NoEventData;
+    // the other events carry `NoEventData`
+    plant_fsm::event_params! { type TimeAdvancesParams = Time; }
 }
 
 impl IPlantFsmData for PlantActions {
-    type Context = u32;
-    type WinterData = ();
-    type WinterFreezingData = ();
-    type WinterMildData = ();
-    type SpringData = ();
-    type SpringChillyData = ();
-    type SpringWarmData = ();
-    type SummerData = Time; // when the summer started
-    type SummerBalmyData = ();
-    type SummerScorchingData = u32; // combustions during this heat wave
-    type AutumnData = ();
+    // the other states have no data: `()`
+    plant_fsm::data_types! {
+        type Context = u32;
+        type SummerData = Time; // when the summer started
+        type SummerScorchingData = u32; // combustions during this heat wave
+    }
 }
 
 impl AsRef<u32> for PlantActions {
