@@ -224,14 +224,14 @@ fn events_or_none(events: Vec<Event>) -> impl Iterator<Item = Option<Event>> {
 mod test {
     use crate::{fsm::UmlFsm, test::FsmTestData};
     use pretty_assertions::assert_eq;
-    use test_casing::{TestCases, cases, test_casing};
 
-    const FSM_CASES: TestCases<FsmTestData> = cases!(FsmTestData::all());
-
-    #[test_casing(20, FSM_CASES)]
-    fn parses_fsm(data: FsmTestData) {
-        let fsm = UmlFsm::try_parse(data.content).unwrap();
-        assert_eq!(data.parsed, fsm);
+    #[test]
+    fn parses_fsm() {
+        for data in FsmTestData::all() {
+            let fsm =
+                UmlFsm::try_parse(data.content).unwrap_or_else(|e| panic!("{}: {e:?}", data.name));
+            assert_eq!(data.parsed, fsm, "{}", data.name);
+        }
     }
 
     // Exercises the separate submachine code path against its reference FSM.
