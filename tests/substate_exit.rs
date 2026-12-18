@@ -16,7 +16,9 @@ generate_fsm!(
 );
 
 use mockall::mock;
-use substate_exit::{ISubstateExitActions, ISubstateExitEventParams, NoEventData};
+use substate_exit::{
+    ISubstateExitActions, ISubstateExitData, ISubstateExitEventParams, NoEventData,
+};
 
 mock! {
     SubstateExitActions {}
@@ -29,18 +31,32 @@ impl ISubstateExitEventParams for MockSubstateExitActions {
     type ShutdownParams = NoEventData;
 }
 
+impl ISubstateExitData for MockSubstateExitActions {
+    type Context = ();
+    type WorkingData = ();
+    type WorkingBusyData = ();
+    type WorkingIdleData = ();
+    type DoneData = ();
+}
+
+impl AsRef<()> for MockSubstateExitActions {
+    fn as_ref(&self) -> &() {
+        &()
+    }
+}
+
 #[test]
 fn substate_exit_completes_region_without_ending_fsm() {
-    let mut fsm = substate_exit::start(MockSubstateExitActions::new());
+    let mut fsm = substate_exit::start_default(MockSubstateExitActions::new());
     assert_eq!(
-        fsm.active_state(),
+        substate_exit::state_of(&fsm).map(|s| s.id()),
         Some(substate_exit::SubstateExitState::WorkingBusy),
         "starts in the composite's initial substate"
     );
 
     fsm.pause(());
     assert_eq!(
-        fsm.active_state(),
+        substate_exit::state_of(&fsm).map(|s| s.id()),
         Some(substate_exit::SubstateExitState::WorkingIdle)
     );
 
@@ -48,12 +64,16 @@ fn substate_exit_completes_region_without_ending_fsm() {
     // The FSM must NOT end here — it lands on the completion target.
     fsm.finish(());
     assert_eq!(
-        fsm.active_state(),
+        substate_exit::state_of(&fsm).map(|s| s.id()),
         Some(substate_exit::SubstateExitState::Done),
         "substate [*] completes the region onto the parent's completion target, FSM stays alive"
     );
 
     // Done --[Shutdown]--> [*]: the top-level exit ends the FSM.
     fsm.shutdown(());
-    assert_eq!(fsm.active_state(), None, "top-level [*] ends the FSM");
+    assert_eq!(
+        substate_exit::state_of(&fsm).map(|s| s.id()),
+        None,
+        "top-level [*] ends the FSM"
+    );
 }

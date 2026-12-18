@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use phyto_fsm::generate_fsm;
 generate_fsm!(file_path = "test/actions/actions.puml");
 
-use test_fsm::{ITestFsmActions, ITestFsmEventParams};
+use test_fsm::{ITestFsmActions, ITestFsmData, ITestFsmEventParams};
 
 enum FollowUpEvent {
     GoToA(i32),
@@ -27,13 +27,25 @@ impl ITestFsmEventParams for MyActions {
     type GoToAParams = i32;
 }
 
+impl ITestFsmData for MyActions {
+    type Context = ();
+    type StateAData = ();
+    type StateBData = ();
+}
+
+impl AsRef<()> for MyActions {
+    fn as_ref(&self) -> &() {
+        &()
+    }
+}
+
 impl ITestFsmActions for MyActions {
-    fn handle_go_to_b(&mut self, _event: ()) {
+    fn handle_go_to_b(&mut self, _state_a: &mut (), _event: ()) {
         println!("Action1: transitioning to StateB, requesting follow-up GoToA");
         self.follow_up_tx.send(FollowUpEvent::GoToA(42)).unwrap();
     }
 
-    fn handle_go_to_a(&mut self, event: i32) {
+    fn handle_go_to_a(&mut self, _state_b: &mut (), event: i32) {
         println!("Action2: transitioning back to StateA with param={event}");
     }
 }
@@ -44,7 +56,7 @@ impl ITestFsmActions for MyActions {
 fn main() {
     let (tx, rx) = mpsc::channel();
     let actions = MyActions { follow_up_tx: tx };
-    let mut fsm = test_fsm::start(actions);
+    let mut fsm = test_fsm::start_default(actions);
 
     // Trigger GoToB — Action1 fires and enqueues a follow-up GoToA
     fsm.go_to_b(());

@@ -4,18 +4,20 @@ generate_fsm!(
     log_level = "debug"
 );
 
-use enter_exit_actions::{IEnterExitActionsActions, IEnterExitActionsEventParams};
+use enter_exit_actions::{
+    IEnterExitActionsActions, IEnterExitActionsData, IEnterExitActionsEventParams,
+};
 use mockall::{Sequence, mock};
 
 mock! {
     Actions {}
     impl IEnterExitActionsActions for Actions {
-        fn enter_state_a(&mut self);
-        fn exit_state_a(&mut self);
-        fn enter_state_c(&mut self);
-        fn exit_state_c(&mut self);
-        fn enter_state_ca(&mut self);
-        fn exit_state_ca(&mut self);
+        fn enter_state_a(&mut self, state_a: &mut ());
+        fn exit_state_a(&mut self, state_a: &mut ());
+        fn enter_state_c(&mut self, state_c: &mut ());
+        fn exit_state_c(&mut self, state_c: &mut ());
+        fn enter_state_ca(&mut self, state_c: &mut (), state_ca: &mut ());
+        fn exit_state_ca(&mut self, state_c: &mut (), state_ca: &mut ());
     }
 }
 
@@ -28,6 +30,21 @@ impl IEnterExitActionsEventParams for MockActions {
     type GoToCbFromAParams = ();
     type GoToAFromCParams = ();
     type GoToCbParams = ();
+}
+
+impl IEnterExitActionsData for MockActions {
+    type Context = ();
+    type StateAData = ();
+    type StateBData = ();
+    type StateCData = ();
+    type StateCStateCaData = ();
+    type StateCStateCbData = ();
+}
+
+impl AsRef<()> for MockActions {
+    fn as_ref(&self) -> &() {
+        &()
+    }
 }
 
 struct EnterExitTests {
@@ -48,7 +65,7 @@ impl EnterExitTests {
     fn expect_enter_state_a(&mut self) {
         self.actions
             .expect_enter_state_a()
-            .returning(|| ())
+            .returning(|_| ())
             .times(1)
             .in_sequence(&mut self.seq);
     }
@@ -56,7 +73,7 @@ impl EnterExitTests {
     fn expect_exit_state_a(&mut self) {
         self.actions
             .expect_exit_state_a()
-            .returning(|| ())
+            .returning(|_| ())
             .times(1)
             .in_sequence(&mut self.seq);
     }
@@ -64,7 +81,7 @@ impl EnterExitTests {
     fn expect_enter_state_c(&mut self) {
         self.actions
             .expect_enter_state_c()
-            .returning(|| ())
+            .returning(|_| ())
             .times(1)
             .in_sequence(&mut self.seq);
     }
@@ -72,7 +89,7 @@ impl EnterExitTests {
     fn expect_exit_state_c(&mut self) {
         self.actions
             .expect_exit_state_c()
-            .returning(|| ())
+            .returning(|_| ())
             .times(1)
             .in_sequence(&mut self.seq);
     }
@@ -80,7 +97,7 @@ impl EnterExitTests {
     fn expect_enter_state_ca(&mut self) {
         self.actions
             .expect_enter_state_ca()
-            .returning(|| ())
+            .returning(|_, _| ())
             .times(1)
             .in_sequence(&mut self.seq);
     }
@@ -88,7 +105,7 @@ impl EnterExitTests {
     fn expect_exit_state_ca(&mut self) {
         self.actions
             .expect_exit_state_ca()
-            .returning(|| ())
+            .returning(|_, _| ())
             .times(1)
             .in_sequence(&mut self.seq);
     }
@@ -109,9 +126,9 @@ impl EnterExitTests {
 #[test]
 fn enter_state_action_called_on_initial_state() {
     let mut actions = MockActions::new();
-    actions.expect_enter_state_a().returning(|| ()).times(1);
+    actions.expect_enter_state_a().returning(|_| ()).times(1);
 
-    let _fsm = enter_exit_actions::start(actions);
+    let _fsm = enter_exit_actions::start_default(actions);
 }
 
 #[test]
@@ -120,7 +137,7 @@ fn exit_state_action_called_when_leaving_state() {
 
     t.expect_exit_state_a();
 
-    let mut fsm = enter_exit_actions::start(t.actions);
+    let mut fsm = enter_exit_actions::start_default(t.actions);
     fsm.go_to_b(());
 }
 
@@ -133,7 +150,7 @@ fn enter_state_action_called_when_entering_state() {
     // B -> A
     t.expect_enter_state_a();
 
-    let mut fsm = enter_exit_actions::start(t.actions);
+    let mut fsm = enter_exit_actions::start_default(t.actions);
     fsm.go_to_b(());
     fsm.go_to_a_from_b(());
 }
@@ -144,7 +161,7 @@ fn parent_enter_before_substate_enter() {
 
     t.expect_a_to_c1();
 
-    let mut fsm = enter_exit_actions::start(t.actions);
+    let mut fsm = enter_exit_actions::start_default(t.actions);
     fsm.go_to_ca_from_a(());
 }
 
@@ -159,7 +176,7 @@ fn substate_exit_before_parent_exit() {
     t.expect_exit_state_c();
     t.expect_enter_state_a();
 
-    let mut fsm = enter_exit_actions::start(t.actions);
+    let mut fsm = enter_exit_actions::start_default(t.actions);
     fsm.go_to_ca_from_a(());
     fsm.go_to_a_from_c(());
 }
@@ -170,7 +187,7 @@ fn substate_entry_defaults_to_parent_enter() {
 
     t.expect_a_to_c2();
 
-    let mut fsm = enter_exit_actions::start(t.actions);
+    let mut fsm = enter_exit_actions::start_default(t.actions);
     fsm.go_to_cb_from_a(());
 }
 
@@ -183,7 +200,7 @@ fn substate_exit_defaults_to_parent_exit() {
     t.expect_exit_state_c();
     t.expect_enter_state_a();
 
-    let mut fsm = enter_exit_actions::start(t.actions);
+    let mut fsm = enter_exit_actions::start_default(t.actions);
     fsm.go_to_cb_from_a(());
     fsm.go_to_a_from_c(());
 }
@@ -198,7 +215,7 @@ fn internal_substate_transition_only_calls_substate_actions() {
     t.actions.expect_enter_state_c().never();
     t.actions.expect_exit_state_c().never();
 
-    let mut fsm = enter_exit_actions::start(t.actions);
+    let mut fsm = enter_exit_actions::start_default(t.actions);
     fsm.go_to_ca_from_a(());
     fsm.go_to_cb(());
 }
@@ -210,7 +227,7 @@ fn self_transition_calls_exit_state_and_enter() {
     t.expect_exit_state_a();
     t.expect_enter_state_a();
 
-    let mut fsm = enter_exit_actions::start(t.actions);
+    let mut fsm = enter_exit_actions::start_default(t.actions);
     fsm.go_to_a_from_a(());
 }
 
