@@ -52,6 +52,48 @@ pub trait IPlantFsmData {
     type AutumnPleasantData: Default;
 }
 
+/// Implements [`IPlantFsmEventParams`] with only the types you name, in any order; every other
+/// one is [`NoEventData`]:
+///
+/// ```ignore
+/// impl plant_fsm::IPlantFsmEventParams for MyActions {
+///     plant_fsm::event_params! { type TimeAdvancesParams = std::time::SystemTime; }
+/// }
+/// ```
+macro_rules! event_params {
+    ($($types:tt)*) => {
+        ::phyto_fsm::__default_types! {
+            [TemperatureRisesParams, TemperatureDropsParams, TimeAdvancesParams]
+            $($types)*
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use event_params;
+
+/// Implements [`IPlantFsmData`] with only the types you name, in any order; every other one is
+/// `()`:
+///
+/// ```ignore
+/// impl plant_fsm::IPlantFsmData for MyActions {
+///     plant_fsm::data_types! { type WinterData = u32; }
+/// }
+/// ```
+macro_rules! data_types {
+    ($($types:tt)*) => {
+        ::phyto_fsm::__default_types! {
+            [
+                Context, WinterData, WinterFreezingData, WinterMildData, WinterArcticBlastData,
+                SpringData, SpringBriskData, SpringTemperateData, SummerData, SummerBalmyData,
+                SummerScorchingData, AutumnData, AutumnCrispData, AutumnPleasantData
+            ]
+            $($types)*
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use data_types;
+
 /// Implement this trait to provide the behavior for `PlantFsm`.
 ///
 /// The state machine calls into your implementation at every meaningful transition boundary.
@@ -1170,6 +1212,26 @@ mod test {
         type TemperatureRisesParams = NoEventData;
         type TemperatureDropsParams = NoEventData;
         type TimeAdvancesParams = u32;
+    }
+
+    #[test]
+    fn type_macros_default_omitted_types() {
+        struct Actions;
+        impl IPlantFsmEventParams for Actions {
+            super::event_params! { type TimeAdvancesParams = u8; }
+        }
+        impl IPlantFsmData for Actions {
+            super::data_types! {
+                type WinterData = u32;
+                type Context = i64;
+            }
+        }
+
+        let _: <Actions as IPlantFsmEventParams>::TimeAdvancesParams = 0u8;
+        let _: <Actions as IPlantFsmEventParams>::TemperatureRisesParams = ();
+        let _: <Actions as IPlantFsmData>::Context = 0i64;
+        let _: <Actions as IPlantFsmData>::WinterData = 0u32;
+        let _: <Actions as IPlantFsmData>::SpringData = ();
     }
 
     fn setup() -> MockPlantFsmActions {
