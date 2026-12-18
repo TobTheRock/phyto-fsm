@@ -30,6 +30,7 @@ impl IEnterExitActionsEventParams for MockActions {
     type GoToCbFromAParams = ();
     type GoToAFromCParams = ();
     type GoToCbParams = ();
+    type GoToCFromCParams = ();
 }
 
 impl IEnterExitActionsData for MockActions {
@@ -232,3 +233,19 @@ fn self_transition_calls_exit_state_and_enter() {
 }
 
 // TODO internal transitions
+
+#[test]
+fn composite_self_transition_exits_and_reenters_the_composite() {
+    let mut t = EnterExitTests::new();
+
+    t.expect_a_to_c1();
+    // C -> C: exit the active substate and C, re-enter C and its initial substate
+    t.expect_exit_state_ca();
+    t.expect_exit_state_c();
+    t.expect_enter_state_c();
+    t.expect_enter_state_ca();
+
+    let mut fsm = enter_exit_actions::start_default(t.actions);
+    fsm.go_to_ca_from_a(());
+    fsm.go_to_c_from_c(());
+}
