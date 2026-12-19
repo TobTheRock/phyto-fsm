@@ -177,6 +177,18 @@ pub trait IPlantFsmActions:
 }
 
 type NoEventData = ();
+
+/// What happened to an event
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlantFsmEventOutcome {
+    /// A transition (external or internal) ran for it
+    Handled,
+    /// It was queued, and is processed after the next state change
+    Deferred,
+    /// Nothing handled it: no transition for it in the active state, every guard was false, or the
+    /// machine has ended
+    Discarded,
+}
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum PlantFsmState {
     Winter,
@@ -382,14 +394,25 @@ impl<D: IPlantFsmData> PlantFsmStates<D> {
     }
 }
 
-// Every state enters and exits itself, getting the data of its enclosing states, outermost first:
-// - `enter` takes the state's data, runs its entry action and enters its initial substate (with
-//   `Default` data)
-// - `exit` exits the active substate first, runs the exit action and drops the data
-// The states enums only dispatch `exit` to the active state.
-#[allow(unused_variables, unused_mut, dead_code)]
+// Every state builds, enters and exits itself, in place, getting the data of its enclosing states,
+// outermost first:
+// - `new` builds the state with its data and its initial substates (with `Default` data). It is
+//   synchronous, so a transition switches to the target in one step: the commit.
+// - `enter` runs the entry action, then enters the active substate (outermost first)
+// - `exit` exits the active substate, then runs the exit action (innermost first)
+// `enter` and `exit` only borrow the state. The states enums dispatch to the active state.
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> PlantFsmStates<A> {
-    fn exit(self, actions: &mut A) {
+    fn enter(&mut self, actions: &mut A) {
+        match self {
+            Self::Winter(state) => state.enter(actions),
+            Self::Spring(state) => state.enter(actions),
+            Self::Summer(state) => state.enter(actions),
+            Self::Autumn(state) => state.enter(actions),
+        }
+    }
+
+    fn exit(&mut self, actions: &mut A) {
         match self {
             Self::Winter(state) => state.exit(actions),
             Self::Spring(state) => state.exit(actions),
@@ -399,27 +422,36 @@ impl<A: IPlantFsmActions> PlantFsmStates<A> {
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> Winter<A> {
-    fn enter(actions: &mut A, mut data: A::WinterData) -> Self {
-        actions.winter_is_coming(&mut data);
-        let substate = WinterStates::Freezing(WinterFreezing::enter(
-            actions,
-            &mut data,
-            Default::default(),
-        ));
-        Self { data, substate }
+    fn new(data: A::WinterData) -> Self {
+        Self {
+            data,
+            substate: WinterStates::Freezing(WinterFreezing::new(Default::default())),
+        }
     }
 
-    fn exit(self, actions: &mut A) {
-        let Self { mut data, substate } = self;
-        substate.exit(actions, &mut data);
+    fn enter(&mut self, actions: &mut A) {
+        actions.winter_is_coming(&mut self.data);
+        self.substate.enter(actions, &mut self.data);
+    }
+
+    fn exit(&mut self, actions: &mut A) {
+        self.substate.exit(actions, &mut self.data);
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> WinterStates<A> {
-    fn exit(self, actions: &mut A, winter_data: &mut A::WinterData) {
+    fn enter(&mut self, actions: &mut A, winter_data: &mut A::WinterData) {
+        match self {
+            Self::Freezing(state) => state.enter(actions, winter_data),
+            Self::Mild(state) => state.enter(actions, winter_data),
+            Self::ArcticBlast(state) => state.enter(actions, winter_data),
+        }
+    }
+
+    fn exit(&mut self, actions: &mut A, winter_data: &mut A::WinterData) {
         match self {
             Self::Freezing(state) => state.exit(actions, winter_data),
             Self::Mild(state) => state.exit(actions, winter_data),
@@ -428,62 +460,67 @@ impl<A: IPlantFsmActions> WinterStates<A> {
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> WinterFreezing<A> {
-    fn enter(
-        actions: &mut A,
-        winter_data: &mut A::WinterData,
-        mut data: A::WinterFreezingData,
-    ) -> Self {
+    fn new(data: A::WinterFreezingData) -> Self {
         Self { data }
     }
 
-    fn exit(self, actions: &mut A, winter_data: &mut A::WinterData) {}
+    fn enter(&mut self, actions: &mut A, winter_data: &mut A::WinterData) {}
+
+    fn exit(&mut self, actions: &mut A, winter_data: &mut A::WinterData) {}
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> WinterMild<A> {
-    fn enter(
-        actions: &mut A,
-        winter_data: &mut A::WinterData,
-        mut data: A::WinterMildData,
-    ) -> Self {
+    fn new(data: A::WinterMildData) -> Self {
         Self { data }
     }
 
-    fn exit(self, actions: &mut A, winter_data: &mut A::WinterData) {}
+    fn enter(&mut self, actions: &mut A, winter_data: &mut A::WinterData) {}
+
+    fn exit(&mut self, actions: &mut A, winter_data: &mut A::WinterData) {}
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> WinterArcticBlast<A> {
-    fn enter(
-        actions: &mut A,
-        winter_data: &mut A::WinterData,
-        mut data: A::WinterArcticBlastData,
-    ) -> Self {
+    fn new(data: A::WinterArcticBlastData) -> Self {
         Self { data }
     }
 
-    fn exit(self, actions: &mut A, winter_data: &mut A::WinterData) {}
+    fn enter(&mut self, actions: &mut A, winter_data: &mut A::WinterData) {}
+
+    fn exit(&mut self, actions: &mut A, winter_data: &mut A::WinterData) {}
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> Spring<A> {
-    fn enter(actions: &mut A, mut data: A::SpringData) -> Self {
-        let substate =
-            SpringStates::Brisk(SpringBrisk::enter(actions, &mut data, Default::default()));
-        Self { data, substate }
+    fn new(data: A::SpringData) -> Self {
+        Self {
+            data,
+            substate: SpringStates::Brisk(SpringBrisk::new(Default::default())),
+        }
     }
 
-    fn exit(self, actions: &mut A) {
-        let Self { mut data, substate } = self;
-        substate.exit(actions, &mut data);
+    fn enter(&mut self, actions: &mut A) {
+        self.substate.enter(actions, &mut self.data);
+    }
+
+    fn exit(&mut self, actions: &mut A) {
+        self.substate.exit(actions, &mut self.data);
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> SpringStates<A> {
-    fn exit(self, actions: &mut A, spring_data: &mut A::SpringData) {
+    fn enter(&mut self, actions: &mut A, spring_data: &mut A::SpringData) {
+        match self {
+            Self::Brisk(state) => state.enter(actions, spring_data),
+            Self::Temperate(state) => state.enter(actions, spring_data),
+        }
+    }
+
+    fn exit(&mut self, actions: &mut A, spring_data: &mut A::SpringData) {
         match self {
             Self::Brisk(state) => state.exit(actions, spring_data),
             Self::Temperate(state) => state.exit(actions, spring_data),
@@ -491,49 +528,56 @@ impl<A: IPlantFsmActions> SpringStates<A> {
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> SpringBrisk<A> {
-    fn enter(
-        actions: &mut A,
-        spring_data: &mut A::SpringData,
-        mut data: A::SpringBriskData,
-    ) -> Self {
+    fn new(data: A::SpringBriskData) -> Self {
         Self { data }
     }
 
-    fn exit(self, actions: &mut A, spring_data: &mut A::SpringData) {}
+    fn enter(&mut self, actions: &mut A, spring_data: &mut A::SpringData) {}
+
+    fn exit(&mut self, actions: &mut A, spring_data: &mut A::SpringData) {}
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> SpringTemperate<A> {
-    fn enter(
-        actions: &mut A,
-        spring_data: &mut A::SpringData,
-        mut data: A::SpringTemperateData,
-    ) -> Self {
+    fn new(data: A::SpringTemperateData) -> Self {
         Self { data }
     }
 
-    fn exit(self, actions: &mut A, spring_data: &mut A::SpringData) {}
+    fn enter(&mut self, actions: &mut A, spring_data: &mut A::SpringData) {}
+
+    fn exit(&mut self, actions: &mut A, spring_data: &mut A::SpringData) {}
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> Summer<A> {
-    fn enter(actions: &mut A, mut data: A::SummerData) -> Self {
-        let substate =
-            SummerStates::Balmy(SummerBalmy::enter(actions, &mut data, Default::default()));
-        Self { data, substate }
+    fn new(data: A::SummerData) -> Self {
+        Self {
+            data,
+            substate: SummerStates::Balmy(SummerBalmy::new(Default::default())),
+        }
     }
 
-    fn exit(self, actions: &mut A) {
-        let Self { mut data, substate } = self;
-        substate.exit(actions, &mut data);
+    fn enter(&mut self, actions: &mut A) {
+        self.substate.enter(actions, &mut self.data);
+    }
+
+    fn exit(&mut self, actions: &mut A) {
+        self.substate.exit(actions, &mut self.data);
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> SummerStates<A> {
-    fn exit(self, actions: &mut A, summer_data: &mut A::SummerData) {
+    fn enter(&mut self, actions: &mut A, summer_data: &mut A::SummerData) {
+        match self {
+            Self::Balmy(state) => state.enter(actions, summer_data),
+            Self::Scorching(state) => state.enter(actions, summer_data),
+        }
+    }
+
+    fn exit(&mut self, actions: &mut A, summer_data: &mut A::SummerData) {
         match self {
             Self::Balmy(state) => state.exit(actions, summer_data),
             Self::Scorching(state) => state.exit(actions, summer_data),
@@ -541,53 +585,60 @@ impl<A: IPlantFsmActions> SummerStates<A> {
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> SummerBalmy<A> {
-    fn enter(
-        actions: &mut A,
-        summer_data: &mut A::SummerData,
-        mut data: A::SummerBalmyData,
-    ) -> Self {
+    fn new(data: A::SummerBalmyData) -> Self {
         Self { data }
     }
 
-    fn exit(self, actions: &mut A, summer_data: &mut A::SummerData) {}
+    fn enter(&mut self, actions: &mut A, summer_data: &mut A::SummerData) {}
+
+    fn exit(&mut self, actions: &mut A, summer_data: &mut A::SummerData) {}
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> SummerScorching<A> {
-    fn enter(
-        actions: &mut A,
-        summer_data: &mut A::SummerData,
-        mut data: A::SummerScorchingData,
-    ) -> Self {
-        actions.start_heat_wave(summer_data, &mut data);
+    fn new(data: A::SummerScorchingData) -> Self {
         Self { data }
     }
 
-    fn exit(self, actions: &mut A, summer_data: &mut A::SummerData) {
-        let Self { mut data } = self;
-        actions.end_heat_wave(summer_data, &mut data);
+    fn enter(&mut self, actions: &mut A, summer_data: &mut A::SummerData) {
+        actions.start_heat_wave(summer_data, &mut self.data);
+    }
+
+    fn exit(&mut self, actions: &mut A, summer_data: &mut A::SummerData) {
+        actions.end_heat_wave(summer_data, &mut self.data);
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> Autumn<A> {
-    fn enter(actions: &mut A, mut data: A::AutumnData) -> Self {
-        let substate =
-            AutumnStates::Crisp(AutumnCrisp::enter(actions, &mut data, Default::default()));
-        Self { data, substate }
+    fn new(data: A::AutumnData) -> Self {
+        Self {
+            data,
+            substate: AutumnStates::Crisp(AutumnCrisp::new(Default::default())),
+        }
     }
 
-    fn exit(self, actions: &mut A) {
-        let Self { mut data, substate } = self;
-        substate.exit(actions, &mut data);
+    fn enter(&mut self, actions: &mut A) {
+        self.substate.enter(actions, &mut self.data);
+    }
+
+    fn exit(&mut self, actions: &mut A) {
+        self.substate.exit(actions, &mut self.data);
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> AutumnStates<A> {
-    fn exit(self, actions: &mut A, autumn_data: &mut A::AutumnData) {
+    fn enter(&mut self, actions: &mut A, autumn_data: &mut A::AutumnData) {
+        match self {
+            Self::Crisp(state) => state.enter(actions, autumn_data),
+            Self::Pleasant(state) => state.enter(actions, autumn_data),
+        }
+    }
+
+    fn exit(&mut self, actions: &mut A, autumn_data: &mut A::AutumnData) {
         match self {
             Self::Crisp(state) => state.exit(actions, autumn_data),
             Self::Pleasant(state) => state.exit(actions, autumn_data),
@@ -595,30 +646,26 @@ impl<A: IPlantFsmActions> AutumnStates<A> {
     }
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> AutumnCrisp<A> {
-    fn enter(
-        actions: &mut A,
-        autumn_data: &mut A::AutumnData,
-        mut data: A::AutumnCrispData,
-    ) -> Self {
+    fn new(data: A::AutumnCrispData) -> Self {
         Self { data }
     }
 
-    fn exit(self, actions: &mut A, autumn_data: &mut A::AutumnData) {}
+    fn enter(&mut self, actions: &mut A, autumn_data: &mut A::AutumnData) {}
+
+    fn exit(&mut self, actions: &mut A, autumn_data: &mut A::AutumnData) {}
 }
 
-#[allow(unused_variables, unused_mut, dead_code)]
+#[allow(unused_variables, dead_code)]
 impl<A: IPlantFsmActions> AutumnPleasant<A> {
-    fn enter(
-        actions: &mut A,
-        autumn_data: &mut A::AutumnData,
-        mut data: A::AutumnPleasantData,
-    ) -> Self {
+    fn new(data: A::AutumnPleasantData) -> Self {
         Self { data }
     }
 
-    fn exit(self, actions: &mut A, autumn_data: &mut A::AutumnData) {}
+    fn enter(&mut self, actions: &mut A, autumn_data: &mut A::AutumnData) {}
+
+    fn exit(&mut self, actions: &mut A, autumn_data: &mut A::AutumnData) {}
 }
 
 // ======================= The machine =======================
@@ -662,23 +709,26 @@ where
     pub fn temperature_rises(
         &mut self,
         params: <A as IPlantFsmEventParams>::TemperatureRisesParams,
-    ) {
+    ) -> PlantFsmEventOutcome {
         self.0
-            .run_event_loop(PlantFsmEvent::TemperatureRises(params));
+            .run_event_loop(PlantFsmEvent::TemperatureRises(params))
     }
 
     /// Triggers a `TemperatureDrops` event
     pub fn temperature_drops(
         &mut self,
         params: <A as IPlantFsmEventParams>::TemperatureDropsParams,
-    ) {
+    ) -> PlantFsmEventOutcome {
         self.0
-            .run_event_loop(PlantFsmEvent::TemperatureDrops(params));
+            .run_event_loop(PlantFsmEvent::TemperatureDrops(params))
     }
 
     /// Triggers a `TimeAdvances` event
-    pub fn time_advances(&mut self, params: <A as IPlantFsmEventParams>::TimeAdvancesParams) {
-        self.0.run_event_loop(PlantFsmEvent::TimeAdvances(params));
+    pub fn time_advances(
+        &mut self,
+        params: <A as IPlantFsmEventParams>::TimeAdvancesParams,
+    ) -> PlantFsmEventOutcome {
+        self.0.run_event_loop(PlantFsmEvent::TimeAdvances(params))
     }
 }
 
@@ -705,66 +755,104 @@ where
     }
 }
 
+// An entry of the event queue. The completion is kept apart from the diagram's events, so it
+// can't clash with an event called `Completion`.
+enum PlantFsmQueued<A: IPlantFsmActions> {
+    // The active state has been entered, its direct transitions are due
+    Completion,
+    // A deferred event
+    Event(PlantFsmEvent<A>),
+}
+
 // A region is either in one of its states or has reached its final state. The machine is the
 // top-level region; composite states with orthogonal regions would hold one per region. Kept
-// apart from the diagram's states, so `Final` can't clash with a state name.
+// apart from the diagram's states, so `Final` can't clash with a state name. With the state
+// changed in place, `Final` only ever means "ended", never "a transition is in progress".
 enum PlantFsmRegion<S> {
     Active(S),
-    // The region has ended (`--> [*]`). For the machine, this is also the placeholder while a
-    // transition is in progress.
+    // The region has ended (`--> [*]`), none in this diagram
+    #[allow(dead_code)]
     Final,
 }
 
-// Outcome of handling an event: the state is moved through the handler and handed back.
-#[allow(dead_code)]
-enum PlantFsmOutcome<A: IPlantFsmActions> {
-    // ignored or internal transition
-    Unchanged(PlantFsmStates<A>),
-    // external transition, may enable direct transitions
-    Changed(PlantFsmStates<A>),
+// What one transition step did. The state itself stays in the machine.
+#[derive(PartialEq)]
+enum PlantFsmTransitionOutcome {
+    // no transition for the event, or every guard was false
+    Unhandled,
+    // an internal transition ran, the state is unchanged
+    Internal,
+    // an external transition, may enable direct transitions
+    Changed,
     // the machine reached its final state (none in this diagram)
+    #[allow(dead_code)]
     Ended,
 }
 
 struct PlantFsmInner<A: IPlantFsmActions> {
     actions: A,
     state: PlantFsmRegion<PlantFsmStates<A>>,
-    // This member is only generated when the FSM contains deferred events
-    deferred_events: std::collections::VecDeque<PlantFsmEvent<A>>,
+    // Events waiting to be processed: a `Completion` at the front, owed since the last commit,
+    // then the deferred events. Only generated when the FSM contains deferred events or direct
+    // transitions.
+    events: std::collections::VecDeque<PlantFsmQueued<A>>,
+}
+
+// Called at every commit, in the same step: the entered state's direct transitions are due.
+// Idempotent, so a chain of direct transitions keeps a single completion.
+fn owe_completion<A: IPlantFsmActions>(events: &mut std::collections::VecDeque<PlantFsmQueued<A>>) {
+    if !matches!(events.front(), Some(PlantFsmQueued::Completion)) {
+        events.push_front(PlantFsmQueued::Completion);
+    }
 }
 
 impl<A> PlantFsmInner<A>
 where
     A: IPlantFsmActions,
 {
-    fn start(mut actions: A, winter_data: A::WinterData) -> Self {
-        let state = PlantFsmStates::Winter(Winter::enter(&mut actions, winter_data));
+    fn start(actions: A, winter_data: A::WinterData) -> Self {
         let mut fsm = Self {
             actions,
-            state: PlantFsmRegion::Active(state),
-            deferred_events: std::collections::VecDeque::new(),
+            state: PlantFsmRegion::Active(PlantFsmStates::Winter(Winter::new(winter_data))),
+            events: std::collections::VecDeque::from([PlantFsmQueued::Completion]),
         };
-
-        fsm.try_direct_transition();
+        if let PlantFsmRegion::Active(state) = &mut fsm.state {
+            state.enter(&mut fsm.actions);
+        }
+        fsm.complete();
         fsm
     }
 
     // --- Events ---
 
-    fn run_event_loop(&mut self, event: PlantFsmEvent<A>) {
-        let pending = std::mem::take(&mut self.deferred_events);
-
-        std::iter::once(event).chain(pending).for_each(|event| {
+    // Processes the event, then the events deferred before it, taken one at a time. Returns the
+    // outcome of `event` itself.
+    fn run_event_loop(&mut self, event: PlantFsmEvent<A>) -> PlantFsmEventOutcome {
+        let deferred = self.events.len();
+        let outcome = self.process_event(event);
+        for _ in 0..deferred {
+            // A completion is always handled right after its commit, so only events are left
+            let Some(PlantFsmQueued::Event(event)) = self.events.pop_front() else {
+                break;
+            };
             self.process_event(event);
-        });
+        }
+        outcome
     }
 
-    fn process_event(&mut self, event: PlantFsmEvent<A>) {
+    fn process_event(&mut self, event: PlantFsmEvent<A>) -> PlantFsmEventOutcome {
         let Some(event) = self.try_defer_event(event) else {
-            return;
+            return PlantFsmEventOutcome::Deferred;
         };
-        if self.try_event_based_transition(event) {
-            self.try_direct_transition();
+        let (from, event_name) = (self.current(), event.to_string());
+        let outcome = self.transition(event);
+        if outcome == PlantFsmTransitionOutcome::Changed {
+            debug!("PlantFsm: {} -[{}]-> {}", from, event_name, self.current());
+            self.complete();
+        }
+        match outcome {
+            PlantFsmTransitionOutcome::Unhandled => PlantFsmEventOutcome::Discarded,
+            _ => PlantFsmEventOutcome::Handled,
         }
     }
 
@@ -775,7 +863,7 @@ where
         };
         if Self::defer_event(state, &event) {
             debug!("PlantFsm: deferring event {}", event);
-            self.deferred_events.push_back(event);
+            self.events.push_back(PlantFsmQueued::Event(event));
             None
         } else {
             Some(event)
@@ -796,361 +884,232 @@ where
         )
     }
 
-    fn try_event_based_transition(&mut self, event: PlantFsmEvent<A>) -> bool {
-        let Some(state) = self.take_state() else {
-            return false;
-        };
-        let (from, event_name) = (state.id(), event.to_string());
-        let outcome = Self::transition(&mut self.actions, state, event);
-        let changed = self.apply(outcome);
-        if changed {
-            debug!("PlantFsm: {} -[{}]-> {}", from, event_name, self.current());
-        }
-        changed
-    }
-
-    // Transitions based on an event. Arms of substates come before those of their composite
-    // state, so an event not handled by (or guarded out in) a substate falls through to its parent.
-    // Within a state guarded transitions come first, an unguarded one is the default.
-    // Order within a transition: guard, action (creating the target's data), exit, enter.
-    #[allow(unused_variables, unused_mut)]
-    fn transition(
-        actions: &mut A,
-        state: PlantFsmStates<A>,
-        event: PlantFsmEvent<A>,
-    ) -> PlantFsmOutcome<A> {
+    // Transitions based on an event, on the state in place. Arms of substates come before those of
+    // their composite state, so an event not handled by (or guarded out in) a substate falls
+    // through to its parent. Within a state guarded transitions come first, an unguarded one is the
+    // default.
+    // Steps of an external transition, the commit being the only change of the active state:
+    // 1. guard (in the match guard), 2. action (creating the target's data), 3. exit actions,
+    // 4. commit: replace the exited part with the target built by `new` and owe its completion,
+    // 5. entry actions.
+    #[allow(unused_variables)]
+    fn transition(&mut self, event: PlantFsmEvent<A>) -> PlantFsmTransitionOutcome {
         use PlantFsmEvent as E;
-        use PlantFsmOutcome as O;
         use PlantFsmStates as S;
-        match (state, event) {
-            // Winter::Freezing, Winter::Mild: no action -> Default data
+        use PlantFsmTransitionOutcome as O;
+        let PlantFsmRegion::Active(state) = &mut self.state else {
+            return O::Unhandled;
+        };
+        let (actions, events) = (&mut self.actions, &mut self.events);
+        match (&mut *state, event) {
+            // Winter::Freezing -> Winter::Mild: no action -> Default data
             (
                 S::Winter(Winter {
-                    data: mut winter_data,
-                    substate:
-                        WinterStates::Freezing(WinterFreezing {
-                            data: mut winter_freezing_data,
-                        }),
+                    data: winter_data,
+                    substate: substate @ WinterStates::Freezing(_),
                 }),
                 E::TemperatureRises(params),
             ) => {
-                WinterStates::Freezing(WinterFreezing {
-                    data: winter_freezing_data,
-                })
-                .exit(actions, &mut winter_data);
-                let entered = WinterMild::enter(actions, &mut winter_data, Default::default());
-                O::Changed(S::Winter(Winter {
-                    data: winter_data,
-                    substate: WinterStates::Mild(entered),
-                }))
+                substate.exit(actions, winter_data);
+                *substate = WinterStates::Mild(WinterMild::new(Default::default()));
+                owe_completion(events);
+                substate.enter(actions, winter_data);
+                O::Changed
             }
+            // Winter::Mild -> Winter::Freezing: no action -> Default data
             (
                 S::Winter(Winter {
-                    data: mut winter_data,
-                    substate:
-                        WinterStates::Mild(WinterMild {
-                            data: mut winter_mild_data,
-                        }),
-                }),
-                E::TemperatureDrops(params),
-            ) => {
-                WinterStates::Mild(WinterMild {
-                    data: winter_mild_data,
-                })
-                .exit(actions, &mut winter_data);
-                let entered = WinterFreezing::enter(actions, &mut winter_data, Default::default());
-                O::Changed(S::Winter(Winter {
                     data: winter_data,
-                    substate: WinterStates::Freezing(entered),
-                }))
-            }
-            // Winter: no action into Spring -> Default data
-            (
-                S::Winter(Winter {
-                    data: mut winter_data,
-                    substate: mut winter_sub,
-                }),
-                E::TimeAdvances(params),
-            ) if actions.enough_time_passed(&params) => {
-                PlantFsmStates::Winter(Winter {
-                    data: winter_data,
-                    substate: winter_sub,
-                })
-                .exit(actions);
-                let entered = Spring::enter(actions, Default::default());
-                O::Changed(S::Spring(entered))
-            }
-
-            // Spring::Brisk, Spring::Temperate
-            (
-                S::Spring(Spring {
-                    data: mut spring_data,
-                    substate:
-                        SpringStates::Brisk(SpringBrisk {
-                            data: mut spring_brisk_data,
-                        }),
-                }),
-                E::TemperatureRises(params),
-            ) => {
-                SpringStates::Brisk(SpringBrisk {
-                    data: spring_brisk_data,
-                })
-                .exit(actions, &mut spring_data);
-                let entered = SpringTemperate::enter(actions, &mut spring_data, Default::default());
-                O::Changed(S::Spring(Spring {
-                    data: spring_data,
-                    substate: SpringStates::Temperate(entered),
-                }))
-            }
-            (
-                S::Spring(Spring {
-                    data: mut spring_data,
-                    substate:
-                        SpringStates::Temperate(SpringTemperate {
-                            data: mut spring_temperate_data,
-                        }),
+                    substate: substate @ WinterStates::Mild(_),
                 }),
                 E::TemperatureDrops(params),
             ) => {
-                SpringStates::Temperate(SpringTemperate {
-                    data: spring_temperate_data,
-                })
-                .exit(actions, &mut spring_data);
-                let entered = SpringBrisk::enter(actions, &mut spring_data, Default::default());
-                O::Changed(S::Spring(Spring {
-                    data: spring_data,
-                    substate: SpringStates::Brisk(entered),
-                }))
+                substate.exit(actions, winter_data);
+                *substate = WinterStates::Freezing(WinterFreezing::new(Default::default()));
+                owe_completion(events);
+                substate.enter(actions, winter_data);
+                O::Changed
             }
-            // Spring: the action creates Summer's data
+            // Winter -> Spring: no action -> Default data
+            (S::Winter(winter), E::TimeAdvances(params)) if actions.enough_time_passed(&params) => {
+                winter.exit(actions);
+                *state = S::Spring(Spring::new(Default::default()));
+                owe_completion(events);
+                state.enter(actions);
+                O::Changed
+            }
+
+            // Spring::Brisk -> Spring::Temperate: no action -> Default data
             (
                 S::Spring(Spring {
-                    data: mut spring_data,
-                    substate: mut spring_sub,
-                }),
-                E::TimeAdvances(params),
-            ) if actions.enough_time_passed(&params) => {
-                let summer_new = actions.start_blooming(&mut spring_data, params);
-                PlantFsmStates::Spring(Spring {
                     data: spring_data,
-                    substate: spring_sub,
-                })
-                .exit(actions);
-                let entered = Summer::enter(actions, summer_new);
-                O::Changed(S::Summer(entered))
-            }
-
-            // Summer::Balmy
-            (
-                S::Summer(Summer {
-                    data: mut summer_data,
-                    substate:
-                        SummerStates::Balmy(SummerBalmy {
-                            data: mut summer_balmy_data,
-                        }),
+                    substate: substate @ SpringStates::Brisk(_),
                 }),
                 E::TemperatureRises(params),
             ) => {
-                SummerStates::Balmy(SummerBalmy {
-                    data: summer_balmy_data,
-                })
-                .exit(actions, &mut summer_data);
-                let entered = SummerScorching::enter(actions, &mut summer_data, Default::default());
-                O::Changed(S::Summer(Summer {
-                    data: summer_data,
-                    substate: SummerStates::Scorching(entered),
-                }))
+                substate.exit(actions, spring_data);
+                *substate = SpringStates::Temperate(SpringTemperate::new(Default::default()));
+                owe_completion(events);
+                substate.enter(actions, spring_data);
+                O::Changed
             }
-            // Summer::Scorching: internal transition first, it doesn't leave the state
+            // Spring::Temperate -> Spring::Brisk: no action -> Default data
             (
-                S::Summer(Summer {
-                    data: mut summer_data,
-                    substate:
-                        SummerStates::Scorching(SummerScorching {
-                            data: mut summer_scorching_data,
-                        }),
-                }),
-                E::TemperatureRises(params),
-            ) => {
-                actions.spontaneous_combustion(
-                    &mut summer_data,
-                    &mut summer_scorching_data,
-                    params,
-                );
-                O::Unchanged(S::Summer(Summer {
-                    data: summer_data,
-                    substate: SummerStates::Scorching(SummerScorching {
-                        data: summer_scorching_data,
-                    }),
-                }))
-            }
-            (
-                S::Summer(Summer {
-                    data: mut summer_data,
-                    substate:
-                        SummerStates::Scorching(SummerScorching {
-                            data: mut summer_scorching_data,
-                        }),
+                S::Spring(Spring {
+                    data: spring_data,
+                    substate: substate @ SpringStates::Temperate(_),
                 }),
                 E::TemperatureDrops(params),
             ) => {
-                SummerStates::Scorching(SummerScorching {
-                    data: summer_scorching_data,
-                })
-                .exit(actions, &mut summer_data);
-                let entered = SummerBalmy::enter(actions, &mut summer_data, Default::default());
-                O::Changed(S::Summer(Summer {
-                    data: summer_data,
-                    substate: SummerStates::Balmy(entered),
-                }))
+                substate.exit(actions, spring_data);
+                *substate = SpringStates::Brisk(SpringBrisk::new(Default::default()));
+                owe_completion(events);
+                substate.enter(actions, spring_data);
+                O::Changed
             }
-            // Summer: the action creates Autumn's data
-            (
-                S::Summer(Summer {
-                    data: mut summer_data,
-                    substate: mut summer_sub,
-                }),
-                E::TimeAdvances(params),
-            ) if actions.enough_time_passed(&params) => {
-                let autumn_new = actions.ripen_fruit(&mut summer_data, params);
-                PlantFsmStates::Summer(Summer {
-                    data: summer_data,
-                    substate: summer_sub,
-                })
-                .exit(actions);
-                let entered = Autumn::enter(actions, autumn_new);
-                O::Changed(S::Autumn(entered))
+            // Spring -> Summer: the action creates Summer's data
+            (S::Spring(spring), E::TimeAdvances(params)) if actions.enough_time_passed(&params) => {
+                let summer_new = actions.start_blooming(&mut spring.data, params);
+                spring.exit(actions);
+                *state = S::Summer(Summer::new(summer_new));
+                owe_completion(events);
+                state.enter(actions);
+                O::Changed
             }
 
-            // Autumn::Crisp, Autumn::Pleasant
+            // Summer::Balmy -> Summer::Scorching: no action -> Default data
             (
-                S::Autumn(Autumn {
-                    data: mut autumn_data,
-                    substate:
-                        AutumnStates::Crisp(AutumnCrisp {
-                            data: mut autumn_crisp_data,
-                        }),
+                S::Summer(Summer {
+                    data: summer_data,
+                    substate: substate @ SummerStates::Balmy(_),
                 }),
                 E::TemperatureRises(params),
             ) => {
-                AutumnStates::Crisp(AutumnCrisp {
-                    data: autumn_crisp_data,
-                })
-                .exit(actions, &mut autumn_data);
-                let entered = AutumnPleasant::enter(actions, &mut autumn_data, Default::default());
-                O::Changed(S::Autumn(Autumn {
-                    data: autumn_data,
-                    substate: AutumnStates::Pleasant(entered),
-                }))
+                substate.exit(actions, summer_data);
+                *substate = SummerStates::Scorching(SummerScorching::new(Default::default()));
+                owe_completion(events);
+                substate.enter(actions, summer_data);
+                O::Changed
             }
+            // Summer::Scorching: internal transition, doesn't leave the state
             (
-                S::Autumn(Autumn {
-                    data: mut autumn_data,
-                    substate:
-                        AutumnStates::Pleasant(AutumnPleasant {
-                            data: mut autumn_pleasant_data,
-                        }),
+                S::Summer(Summer {
+                    data: summer_data,
+                    substate: SummerStates::Scorching(scorching),
+                }),
+                E::TemperatureRises(params),
+            ) => {
+                actions.spontaneous_combustion(summer_data, &mut scorching.data, params);
+                O::Internal
+            }
+            // Summer::Scorching -> Summer::Balmy: no action -> Default data
+            (
+                S::Summer(Summer {
+                    data: summer_data,
+                    substate: substate @ SummerStates::Scorching(_),
                 }),
                 E::TemperatureDrops(params),
             ) => {
-                AutumnStates::Pleasant(AutumnPleasant {
-                    data: autumn_pleasant_data,
-                })
-                .exit(actions, &mut autumn_data);
-                let entered = AutumnCrisp::enter(actions, &mut autumn_data, Default::default());
-                O::Changed(S::Autumn(Autumn {
-                    data: autumn_data,
-                    substate: AutumnStates::Crisp(entered),
-                }))
+                substate.exit(actions, summer_data);
+                *substate = SummerStates::Balmy(SummerBalmy::new(Default::default()));
+                owe_completion(events);
+                substate.enter(actions, summer_data);
+                O::Changed
             }
-            // Autumn: the action creates Winter's data
-            (
-                S::Autumn(Autumn {
-                    data: mut autumn_data,
-                    substate: mut autumn_sub,
-                }),
-                E::TimeAdvances(params),
-            ) if actions.enough_time_passed(&params) => {
-                let winter_new = actions.drop_petals(&mut autumn_data, params);
-                PlantFsmStates::Autumn(Autumn {
-                    data: autumn_data,
-                    substate: autumn_sub,
-                })
-                .exit(actions);
-                let entered = Winter::enter(actions, winter_new);
-                O::Changed(S::Winter(entered))
+            // Summer -> Autumn: the action creates Autumn's data
+            (S::Summer(summer), E::TimeAdvances(params)) if actions.enough_time_passed(&params) => {
+                let autumn_new = actions.ripen_fruit(&mut summer.data, params);
+                summer.exit(actions);
+                *state = S::Autumn(Autumn::new(autumn_new));
+                owe_completion(events);
+                state.enter(actions);
+                O::Changed
             }
 
-            #[allow(unreachable_patterns)]
-            (state, _) => O::Unchanged(state),
+            // Autumn::Crisp -> Autumn::Pleasant: no action -> Default data
+            (
+                S::Autumn(Autumn {
+                    data: autumn_data,
+                    substate: substate @ AutumnStates::Crisp(_),
+                }),
+                E::TemperatureRises(params),
+            ) => {
+                substate.exit(actions, autumn_data);
+                *substate = AutumnStates::Pleasant(AutumnPleasant::new(Default::default()));
+                owe_completion(events);
+                substate.enter(actions, autumn_data);
+                O::Changed
+            }
+            // Autumn::Pleasant -> Autumn::Crisp: no action -> Default data
+            (
+                S::Autumn(Autumn {
+                    data: autumn_data,
+                    substate: substate @ AutumnStates::Pleasant(_),
+                }),
+                E::TemperatureDrops(params),
+            ) => {
+                substate.exit(actions, autumn_data);
+                *substate = AutumnStates::Crisp(AutumnCrisp::new(Default::default()));
+                owe_completion(events);
+                substate.enter(actions, autumn_data);
+                O::Changed
+            }
+            // Autumn -> Winter: the action creates Winter's data
+            (S::Autumn(autumn), E::TimeAdvances(params)) if actions.enough_time_passed(&params) => {
+                let winter_new = actions.drop_petals(&mut autumn.data, params);
+                autumn.exit(actions);
+                *state = S::Winter(Winter::new(winter_new));
+                owe_completion(events);
+                state.enter(actions);
+                O::Changed
+            }
+
+            _ => O::Unhandled,
         }
     }
 
     // --- Direct transitions ---
 
-    fn try_direct_transition(&mut self) {
-        while let Some(state) = self.take_state() {
-            let from = state.id();
-            let outcome = Self::direct_transition(&mut self.actions, state);
-            if !self.apply(outcome) {
-                return;
+    // Handles the completion at the front of the queue: takes the direct transitions of the active
+    // state, one after another. The completion is removed once none is taken.
+    fn complete(&mut self) {
+        while matches!(self.events.front(), Some(PlantFsmQueued::Completion)) {
+            let from = self.current();
+            if self.direct_transition() {
+                debug!("PlantFsm: {} -[direct]-> {}", from, self.current());
+            } else {
+                self.events.pop_front();
             }
-            debug!("PlantFsm: {} -[direct]-> {}", from, self.current());
         }
     }
 
-    // Direct transitions of the innermost active state, not based on an event
-    #[allow(unused_variables, unused_mut)]
-    fn direct_transition(actions: &mut A, state: PlantFsmStates<A>) -> PlantFsmOutcome<A> {
+    // Direct transitions of the innermost active state, not based on an event. Returns whether one
+    // was taken. Same steps as `transition`.
+    fn direct_transition(&mut self) -> bool {
+        let PlantFsmRegion::Active(state) = &mut self.state else {
+            return false;
+        };
+        let (actions, events) = (&mut self.actions, &mut self.events);
         match state {
             PlantFsmStates::Winter(Winter {
-                data: mut winter_data,
-                substate:
-                    WinterStates::Freezing(WinterFreezing {
-                        data: mut winter_freezing_data,
-                    }),
-            }) if actions.has_very_cold_weather(&winter_data, &winter_freezing_data) => {
-                let winter_arctic_blast_new =
-                    actions.start_blizzard(&mut winter_data, &mut winter_freezing_data);
-                WinterStates::Freezing(WinterFreezing {
-                    data: winter_freezing_data,
-                })
-                .exit(actions, &mut winter_data);
-                let entered =
-                    WinterArcticBlast::enter(actions, &mut winter_data, winter_arctic_blast_new);
-                PlantFsmOutcome::Changed(PlantFsmStates::Winter(Winter {
-                    data: winter_data,
-                    substate: WinterStates::ArcticBlast(entered),
-                }))
-            }
-            #[allow(unreachable_patterns)]
-            state => PlantFsmOutcome::Unchanged(state),
-        }
-    }
-
-    // --- State handling ---
-
-    // Moves the state out for a transition, leaving `Final` behind until it is put back.
-    // None if the machine has ended.
-    fn take_state(&mut self) -> Option<PlantFsmStates<A>> {
-        match std::mem::replace(&mut self.state, PlantFsmRegion::Final) {
-            PlantFsmRegion::Active(state) => Some(state),
-            PlantFsmRegion::Final => None,
-        }
-    }
-
-    // Puts the outcome of a transition back, returns whether the state changed.
-    fn apply(&mut self, outcome: PlantFsmOutcome<A>) -> bool {
-        match outcome {
-            PlantFsmOutcome::Unchanged(state) => {
-                self.state = PlantFsmRegion::Active(state);
-                false
-            }
-            PlantFsmOutcome::Changed(state) => {
-                self.state = PlantFsmRegion::Active(state);
-                true
-            }
-            PlantFsmOutcome::Ended => true,
+                data: winter_data,
+                substate,
+            }) => match substate {
+                WinterStates::Freezing(freezing)
+                    if actions.has_very_cold_weather(winter_data, &freezing.data) =>
+                {
+                    let winter_arctic_blast_new =
+                        actions.start_blizzard(winter_data, &mut freezing.data);
+                    freezing.exit(actions, winter_data);
+                    *substate =
+                        WinterStates::ArcticBlast(WinterArcticBlast::new(winter_arctic_blast_new));
+                    owe_completion(events);
+                    substate.enter(actions, winter_data);
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
         }
     }
 
@@ -1313,11 +1272,7 @@ mod test {
             super::state_of(&fsm).map(PlantFsmStates::id),
             Some(PlantFsmState::WinterArcticBlast)
         );
-        assert_eq!(
-            fsm.0.deferred_events.len(),
-            1,
-            "Event should be deferred, not lost"
-        );
+        assert_eq!(fsm.0.events.len(), 1, "Event should be deferred, not lost");
 
         // TimeAdvances transitions Winter→Spring::Brisk
         // Then deferred TemperatureRises fires: Brisk→Temperate
@@ -1327,11 +1282,7 @@ mod test {
             Some(PlantFsmState::SpringTemperate),
             "Deferred TemperatureRises should have fired in Spring::Brisk"
         );
-        assert_eq!(
-            fsm.0.deferred_events.len(),
-            0,
-            "Deferred event should be consumed"
-        );
+        assert_eq!(fsm.0.events.len(), 0, "Deferred event should be consumed");
     }
 
     #[test]

@@ -216,7 +216,7 @@ fn replay_on_reference(
             FuzzEvent::TemperatureRises => fsm.temperature_rises(()),
             FuzzEvent::TemperatureDrops => fsm.temperature_drops(()),
             FuzzEvent::TimeAdvances(_) => fsm.time_advances(()),
-        }
+        };
     }
 }
 
