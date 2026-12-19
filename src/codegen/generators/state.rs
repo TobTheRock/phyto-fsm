@@ -1,4 +1,4 @@
-use crate::codegen::calls::{self, DataArg};
+use crate::codegen::calls;
 use crate::codegen::{GenerationContext, tree};
 use crate::fsm::State;
 
@@ -131,17 +131,18 @@ fn state_struct(ctx: &GenerationContext, state: &State<'_>) -> proc_macro2::Toke
     }
 }
 
-/// Every state enters and exits itself, getting the data of its enclosing states, outermost
-/// first:
-/// - `enter` takes the state's data, runs its entry action and enters its initial substate (with
-///   `Default` data)
-/// - `exit` exits the active substate first, runs the exit action and drops the data
+/// Every state builds, enters and exits itself, in place, getting the data of its enclosing
+/// states, outermost first:
+/// - `new` builds the state with its data and its initial substates (with `Default` data). It is
+///   synchronous, so a transition switches to the target in one step: the commit.
+/// - `enter` runs the entry action, then enters the active substate (outermost first)
+/// - `exit` exits the active substate, then runs the exit action (innermost first)
 ///
-/// The states enums only dispatch `exit` to the active state.
+/// `enter` and `exit` only borrow the state. The states enums dispatch to the active state.
 fn generate_behaviour(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let action_trait = &ctx.idents.action_trait;
     let states_enum = &ctx.idents.states_enum;
-    let top_dispatch = exit_dispatch(&top_level(ctx), &[]);
+    let top_dispatch = dispatch(&top_level(ctx), &[]);
     let substates_dispatch = ctx
         .fsm
         .states()
@@ -149,9 +150,9 @@ fn generate_behaviour(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         .map(|composite| {
             let ident = composite.substates_enum_ident();
             let substates: Vec<_> = composite.substates().collect();
-            let dispatch = exit_dispatch(&substates, &composite.chain());
+            let dispatch = dispatch(&substates, &composite.chain());
             quote::quote! {
-                #[allow(unused_variables, unused_mut, dead_code)]
+                #[allow(unused_variables, dead_code)]
                 impl<A: #action_trait> #ident<A> {
                     #dispatch
                 }
@@ -159,18 +160,20 @@ fn generate_behaviour(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         });
     let state_impls = ctx.fsm.states().map(|state| {
         let ident = state.struct_ident();
-        let enter = generate_enter(ctx, &state);
-        let exit = generate_exit(ctx, &state);
+        let new = generate_new(ctx, &state);
+        let enter = generate_enter_exit(ctx, &state, Step::Enter);
+        let exit = generate_enter_exit(ctx, &state, Step::Exit);
         quote::quote! {
-            #[allow(unused_variables, unused_mut, dead_code)]
+            #[allow(unused_variables, dead_code)]
             impl<A: #action_trait> #ident<A> {
+                #new
                 #enter
                 #exit
             }
         }
     });
     quote::quote! {
-        #[allow(unused_variables, unused_mut, dead_code)]
+        #[allow(unused_variables, dead_code)]
         impl<A: #action_trait> #states_enum<A> {
             #top_dispatch
         }
@@ -181,9 +184,15 @@ fn generate_behaviour(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     }
 }
 
-/// Parameters passing the data of the enclosing states, outermost first.
-fn enclosing_params(state: &State<'_>) -> Vec<proc_macro2::TokenStream> {
-    enclosing(state)
+#[derive(Clone, Copy)]
+enum Step {
+    Enter,
+    Exit,
+}
+
+/// Parameters passing the data of `states`, outermost first.
+fn data_params(states: &[State<'_>]) -> Vec<proc_macro2::TokenStream> {
+    states
         .iter()
         .map(|s| {
             let var = s.data_var();
@@ -197,94 +206,99 @@ fn enclosing<'a>(state: &State<'a>) -> Vec<State<'a>> {
     state.parent().map(|p| p.chain()).unwrap_or_default()
 }
 
-fn exit_dispatch(states: &[State<'_>], enclosing: &[State<'_>]) -> proc_macro2::TokenStream {
-    let params = enclosing.iter().map(|s| {
-        let var = s.data_var();
-        let data_type = s.data_type_ident();
-        quote::quote! { #var: &mut A::#data_type }
-    });
-    let args: Vec<_> = enclosing.iter().map(State::data_var).collect();
-    let arms = states.iter().map(|state| {
-        let variant = state.variant_ident();
-        quote::quote! { Self::#variant(state) => state.exit(actions, #(#args),*), }
-    });
-    quote::quote! {
-        fn exit(self, actions: &mut A, #(#params),*) {
-            match self {
-                #(#arms)*
-            }
-        }
-    }
-}
-
-fn generate_enter(ctx: &GenerationContext, state: &State<'_>) -> proc_macro2::TokenStream {
-    let params = enclosing_params(state);
-    let data_type = state.data_type_ident();
-    let data = quote::format_ident!("data");
-    let mut args = DataArg::borrowed_data_of(&enclosing(state));
-    args.push(DataArg::owned(data.clone()));
-    let entry = state.enter_action().map(|action| {
-        let call = calls::call(ctx, action, &args, false);
-        quote::quote! { #call; }
-    });
-    let substate = state.is_composite().then(|| match state.initial_substate() {
-        Some(initial) => {
-            let substates_enum = state.substates_enum_ident();
-            let variant = initial.variant_ident();
-            let initial_struct = initial.struct_ident();
-            let enter_args = calls::mut_args(&args);
-            let entered = quote::quote! {
-                #substates_enum::#variant(#initial_struct::enter(actions, #(#enter_args,)* Default::default()))
-            };
-            let substate = tree::wrap_substates(state, entered);
-            quote::quote! { let substate = #substate; }
-        }
-        None => quote::quote! { let substate = None; },
-    });
-    let value = if state.is_composite() {
-        quote::quote! { Self { data, substate } }
-    } else {
-        quote::quote! { Self { data } }
+fn dispatch(states: &[State<'_>], enclosing: &[State<'_>]) -> proc_macro2::TokenStream {
+    let params = data_params(enclosing);
+    let args = calls::data_of(enclosing);
+    let arms = |step: proc_macro2::Ident| -> Vec<_> {
+        states
+            .iter()
+            .map(|state| {
+                let variant = state.variant_ident();
+                quote::quote! { Self::#variant(state) => state.#step(actions, #(#args),*), }
+            })
+            .collect()
     };
+    let (enter, exit) = (
+        arms(quote::format_ident!("enter")),
+        arms(quote::format_ident!("exit")),
+    );
     quote::quote! {
-        fn enter(actions: &mut A, #(#params,)* mut data: A::#data_type) -> Self {
-            #entry
-            #substate
-            #value
+        fn enter(&mut self, actions: &mut A, #(#params),*) {
+            match self {
+                #(#enter)*
+            }
+        }
+
+        fn exit(&mut self, actions: &mut A, #(#params),*) {
+            match self {
+                #(#exit)*
+            }
         }
     }
 }
 
-fn generate_exit(ctx: &GenerationContext, state: &State<'_>) -> proc_macro2::TokenStream {
-    let params = enclosing_params(state);
-    let mut args = DataArg::borrowed_data_of(&enclosing(state));
-    args.push(DataArg::owned(quote::format_ident!("data")));
-    let exit_substate = state.is_composite().then(|| {
-        let exit_args = calls::mut_args(&args);
-        if state.has_optional_substate() {
-            quote::quote! {
-                if let Some(substate) = substate {
-                    substate.exit(actions, #(#exit_args),*);
-                }
-            }
-        } else {
-            quote::quote! { substate.exit(actions, #(#exit_args),*); }
-        }
+fn generate_new(ctx: &GenerationContext, state: &State<'_>) -> proc_macro2::TokenStream {
+    let data_type = state.data_type_ident();
+    let substate = state.is_composite().then(|| {
+        let substate = match state.initial_substate() {
+            Some(initial) => tree::wrap_substates(
+                state,
+                tree::built(ctx, &initial, quote::quote! { Default::default() }),
+            ),
+            None => quote::quote! { None },
+        };
+        quote::quote! { substate: #substate, }
     });
-    let exit = state.exit_action().map(|action| {
+    quote::quote! {
+        fn new(data: A::#data_type) -> Self {
+            Self { data, #substate }
+        }
+    }
+}
+
+/// `enter` runs the entry action before entering the active substate, `exit` exits the active
+/// substate before running the exit action.
+fn generate_enter_exit(
+    ctx: &GenerationContext,
+    state: &State<'_>,
+    step: Step,
+) -> proc_macro2::TokenStream {
+    let params = data_params(&enclosing(state));
+    let mut args = calls::data_of(&enclosing(state));
+    args.push(quote::format_ident!("data"));
+    let (name, action) = match step {
+        Step::Enter => (quote::format_ident!("enter"), state.enter_action()),
+        Step::Exit => (quote::format_ident!("exit"), state.exit_action()),
+    };
+    let action = action.map(|action| {
         let call = calls::call(ctx, action, &args, false);
         quote::quote! { #call; }
     });
     let fields = if state.is_composite() {
-        quote::quote! { mut data, substate }
+        quote::quote! { data, substate }
     } else {
-        quote::quote! { mut data }
+        quote::quote! { data }
+    };
+    let substate = state.is_composite().then(|| {
+        let args = calls::mut_args(&args);
+        if state.has_optional_substate() {
+            quote::quote! {
+                if let Some(substate) = substate {
+                    substate.#name(actions, #(#args),*);
+                }
+            }
+        } else {
+            quote::quote! { substate.#name(actions, #(#args),*); }
+        }
+    });
+    let body = match step {
+        Step::Enter => quote::quote! { #action #substate },
+        Step::Exit => quote::quote! { #substate #action },
     };
     quote::quote! {
-        fn exit(self, actions: &mut A, #(#params),*) {
+        fn #name(&mut self, actions: &mut A, #(#params),*) {
             let Self { #fields } = self;
-            #exit_substate
-            #exit
+            #body
         }
     }
 }

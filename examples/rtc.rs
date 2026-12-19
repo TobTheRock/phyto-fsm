@@ -65,6 +65,6 @@ fn main() {
     while let Ok(event) = rx.try_recv() {
         match event {
             FollowUpEvent::GoToA(param) => fsm.go_to_a(param),
-        }
+        };
     }
 }

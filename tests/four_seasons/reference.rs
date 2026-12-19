@@ -793,8 +793,7 @@ struct PlantFsmInner<A: IPlantFsmActions> {
     actions: A,
     state: PlantFsmRegion<PlantFsmStates<A>>,
     // Events waiting to be processed: a `Completion` at the front, owed since the last commit,
-    // then the deferred events. Only generated when the FSM contains deferred events or direct
-    // transitions.
+    // then the deferred events.
     events: std::collections::VecDeque<PlantFsmQueued<A>>,
 }
 
@@ -828,6 +827,7 @@ where
     // Processes the event, then the events deferred before it, taken one at a time. Returns the
     // outcome of `event` itself.
     fn run_event_loop(&mut self, event: PlantFsmEvent<A>) -> PlantFsmEventOutcome {
+        self.complete();
         let deferred = self.events.len();
         let outcome = self.process_event(event);
         for _ in 0..deferred {
@@ -856,7 +856,6 @@ where
         }
     }
 
-    // Only generated if the FSM contains deferred events
     fn try_defer_event(&mut self, event: PlantFsmEvent<A>) -> Option<PlantFsmEvent<A>> {
         let PlantFsmRegion::Active(state) = &self.state else {
             return Some(event);
@@ -870,7 +869,6 @@ where
         }
     }
 
-    // Only generated if the FSM contains deferred events
     fn defer_event(state: &PlantFsmStates<A>, event: &PlantFsmEvent<A>) -> bool {
         matches!(
             (state, event),

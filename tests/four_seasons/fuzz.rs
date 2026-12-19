@@ -20,10 +20,11 @@ proptest! {
         let mut ref_fsm = super::reference::start_default(ref_recorder);
         let mut gen_fsm = super::plant_fsm::start_default(gen_recorder);
 
-        replay_on_reference(&mut ref_fsm, &events);
-        replay_on_generated(&mut gen_fsm, &events);
+        let ref_outcomes = replay_on_reference(&mut ref_fsm, &events);
+        let gen_outcomes = replay_on_generated(&mut gen_fsm, &events);
 
         prop_assert_eq!(ref_log, gen_log);
+        prop_assert_eq!(ref_outcomes, gen_outcomes);
     }
 }
 
@@ -210,25 +211,29 @@ fn build_guard_queue(events: &[FuzzEvent]) -> VecDeque<bool> {
 fn replay_on_reference(
     fsm: &mut super::reference::PlantFsm<ReferenceRecorder>,
     events: &[FuzzEvent],
-) {
-    for event in events {
-        match event {
+) -> Vec<String> {
+    events
+        .iter()
+        .map(|event| match event {
             FuzzEvent::TemperatureRises => fsm.temperature_rises(()),
             FuzzEvent::TemperatureDrops => fsm.temperature_drops(()),
             FuzzEvent::TimeAdvances(_) => fsm.time_advances(()),
-        };
-    }
+        })
+        .map(|outcome| format!("{outcome:?}"))
+        .collect()
 }
 
 fn replay_on_generated(
     fsm: &mut super::plant_fsm::PlantFsm<GeneratedRecorder>,
     events: &[FuzzEvent],
-) {
-    for event in events {
-        match event {
+) -> Vec<String> {
+    events
+        .iter()
+        .map(|event| match event {
             FuzzEvent::TemperatureRises => fsm.temperature_rises(()),
             FuzzEvent::TemperatureDrops => fsm.temperature_drops(()),
             FuzzEvent::TimeAdvances(_) => fsm.time_advances(()),
-        }
-    }
+        })
+        .map(|outcome| format!("{outcome:?}"))
+        .collect()
 }

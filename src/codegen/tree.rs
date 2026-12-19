@@ -112,21 +112,8 @@ pub fn nest(
     fields: Tokens,
     ancestor_data: impl Fn(&State<'_>) -> Option<Tokens>,
 ) -> Tokens {
-    nest_below(ctx, None, state, fields, ancestor_data)
-}
-
-/// Like [`nest`], but only into the ancestors below `outer` (`None`: the machine), giving the
-/// value of the subtree of `outer`'s substates.
-pub fn nest_below(
-    ctx: &GenerationContext,
-    outer: Option<&State<'_>>,
-    state: &State<'_>,
-    fields: Tokens,
-    ancestor_data: impl Fn(&State<'_>) -> Option<Tokens>,
-) -> Tokens {
-    let depth = outer.map_or(0, |o| o.chain().len());
-    let chain: Vec<_> = state.chain().into_iter().skip(depth).collect();
-    let (innermost, ancestors) = chain.split_last().expect("state lies below `outer`");
+    let chain = state.chain();
+    let (innermost, ancestors) = chain.split_last().expect("a chain contains the state");
     let mut nested = in_variant(ctx, innermost, fields);
     for ancestor in ancestors.iter().rev() {
         let substate = wrap_substates(ancestor, nested);
@@ -147,6 +134,14 @@ pub fn in_variant(ctx: &GenerationContext, state: &State<'_>, fields: Tokens) ->
     quote::quote! { #path::#variant(#state_struct { #fields }) }
 }
 
+/// `state` built by its `new` from `data`, wrapped into its variant.
+pub fn built(ctx: &GenerationContext, state: &State<'_>, data: Tokens) -> Tokens {
+    let path = enum_path(ctx, state);
+    let variant = state.variant_ident();
+    let state_struct = state.struct_ident();
+    quote::quote! { #path::#variant(#state_struct::new(#data)) }
+}
+
 /// Wraps a composite's substates value/pattern into `Some` if it is stored as `Option`.
 pub fn wrap_substates(composite: &State<'_>, substates: Tokens) -> Tokens {
     if composite.has_optional_substate() {
@@ -159,48 +154,28 @@ pub fn wrap_substates(composite: &State<'_>, substates: Tokens) -> Tokens {
 /// How the innermost state of a pattern is matched.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
-    /// The state is active, whatever substates are: binds data and substates by value.
+    /// The state is active, whatever substates are: binds its substates too.
     Active,
     /// The state is the innermost active state (no substate active).
     Innermost,
 }
 
-/// Pattern matching `state` as active, binding the data of the state and its ancestors
+/// Pattern matching `state` as active, borrowing the data of the state and its ancestors
 /// (`<state>_data`) and, for `Reach::Active` composites, its substates (`<state>_sub`).
 pub fn bind_pattern(ctx: &GenerationContext, state: &State<'_>, reach: Reach) -> Tokens {
     let data = state.data_var();
     let fields = match (state.is_composite(), reach) {
-        (false, _) => quote::quote! { data: mut #data },
-        (true, Reach::Active) => {
-            let sub = state.sub_var();
-            quote::quote! { data: mut #data, substate: mut #sub }
-        }
-        (true, Reach::Innermost) => quote::quote! { data: mut #data, substate: None },
-    };
-    nest(ctx, state, fields, |ancestor| {
-        let data = ancestor.data_var();
-        Some(quote::quote! { mut #data })
-    })
-}
-
-/// Fields of a state's struct holding the data bound by [`bind_pattern`]: its `<state>_data` and,
-/// for a composite, its substates (`<state>_sub`, or none if it is the innermost state).
-pub fn bound_fields(state: &State<'_>, reach: Reach) -> Tokens {
-    let data = state.data_var();
-    match (state.is_composite(), reach) {
         (false, _) => quote::quote! { data: #data },
         (true, Reach::Active) => {
             let sub = state.sub_var();
             quote::quote! { data: #data, substate: #sub }
         }
         (true, Reach::Innermost) => quote::quote! { data: #data, substate: None },
-    }
-}
-
-/// Renders the local holding an ancestor's data, for [`nest`] into an expression.
-pub fn data_var_tokens(state: &State<'_>) -> Option<Tokens> {
-    let data = state.data_var();
-    Some(quote::quote! { #data })
+    };
+    nest(ctx, state, fields, |ancestor| {
+        let data = ancestor.data_var();
+        Some(quote::quote! { #data })
+    })
 }
 
 /// Pattern matching `state` as the innermost active state, binding nothing.
@@ -213,23 +188,11 @@ pub fn innermost_wildcard_pattern(ctx: &GenerationContext, state: &State<'_>) ->
     nest(ctx, state, fields, |_| None)
 }
 
-/// Rebuilds the value bound by [`bind_pattern`] with `Reach::Active`.
-pub fn rebuild_active(ctx: &GenerationContext, state: &State<'_>) -> Tokens {
-    nest(
-        ctx,
-        state,
-        bound_fields(state, Reach::Active),
-        data_var_tokens,
-    )
-}
-
 /// What an external transition exits and enters, decided statically from its source and target.
 pub struct TransitionPlan<'a> {
     pub source: State<'a>,
     /// Innermost state staying active (`None`: the machine itself).
     pub keep: Option<State<'a>>,
-    /// States exited after the source's active substates, innermost first.
-    pub exits: Vec<State<'a>>,
     /// States entered, outermost first, including the default entry of composites.
     pub enters: Vec<State<'a>>,
     /// States entered on the way to the target, outermost first, ending with the target (empty
@@ -250,7 +213,6 @@ impl<'a> TransitionPlan<'a> {
             Transition::Final { .. } => Some(Self {
                 source,
                 keep: None,
-                exits: source.chain().into_iter().rev().collect(),
                 enters: Vec::new(),
                 path: Vec::new(),
                 entered_target: None,
@@ -271,7 +233,6 @@ impl<'a> TransitionPlan<'a> {
             common_ancestor(&source, &target)
         };
         let depth = keep.map_or(0, |k| k.chain().len());
-        let exits = source.chain().into_iter().skip(depth).rev().collect();
         let path: Vec<_> = target.chain().into_iter().skip(depth).collect();
         let entered_target = path.last().copied();
         let mut enters = path.clone();
@@ -279,7 +240,6 @@ impl<'a> TransitionPlan<'a> {
         Self {
             source,
             keep,
-            exits,
             enters,
             path,
             entered_target,
@@ -294,7 +254,6 @@ impl<'a> TransitionPlan<'a> {
         Self {
             source: initial,
             keep: None,
-            exits: Vec::new(),
             enters,
             path: vec![initial],
             entered_target: Some(initial),
@@ -419,7 +378,6 @@ mod tests {
 
     struct Expected<'e> {
         keep: Option<&'e str>,
-        exits: &'e [&'e str],
         enters: &'e [&'e str],
         target: Option<&'e str>,
     }
@@ -433,7 +391,6 @@ mod tests {
         let plan = TransitionPlan::new(&transition).unwrap();
         let keys = |states: &[State]| states.iter().map(State::key).collect::<Vec<_>>();
         assert_eq!(plan.keep.map(|s| s.key()).as_deref(), expected.keep, "keep");
-        assert_eq!(keys(&plan.exits), expected.exits, "exits");
         assert_eq!(keys(&plan.enters), expected.enters, "enters");
         let target = plan.entered_target.map(|s| s.key());
         assert_eq!(target.as_deref(), expected.target, "entered target");
@@ -445,7 +402,6 @@ mod tests {
             "SelfLeaf",
             Expected {
                 keep: Some("A::A1"),
-                exits: &["A::A1::A11"],
                 enters: &["A::A1::A11"],
                 target: Some("A::A1::A11"),
             },
@@ -458,7 +414,6 @@ mod tests {
             "SelfComposite",
             Expected {
                 keep: None,
-                exits: &["A"],
                 enters: &["A", "A::A1", "A::A1::A11"],
                 target: Some("A"),
             },
@@ -471,7 +426,6 @@ mod tests {
             "Into",
             Expected {
                 keep: Some("A"),
-                exits: &[],
                 enters: &["A::A1", "A::A1::A12"],
                 target: Some("A::A1::A12"),
             },
@@ -484,7 +438,6 @@ mod tests {
             "Up",
             Expected {
                 keep: Some("A"),
-                exits: &["A::A1::A12", "A::A1"],
                 enters: &["A::A1", "A::A1::A11"],
                 target: None,
             },
@@ -497,7 +450,6 @@ mod tests {
             "E2",
             Expected {
                 keep: Some("A"),
-                exits: &["A::A1"],
                 enters: &["A::A2"],
                 target: Some("A::A2"),
             },
@@ -510,7 +462,6 @@ mod tests {
             "Across",
             Expected {
                 keep: None,
-                exits: &["A::A1::A11", "A::A1", "A"],
                 enters: &["B", "B::B1"],
                 target: Some("B::B1"),
             },

@@ -176,7 +176,7 @@ state Working {
 Working --> Done
 ```
 
-- **Top-level `--> [*]`**: the FSM reaches its final state. `state_of(&fsm)` returns `None` and further events are no-ops. The exit may be event-triggered (`--> [*] : Ev`) or event-less.
+- **Top-level `--> [*]`**: the FSM reaches its final state. `state_of(&fsm)` returns `None` and further events are `Discarded`. The exit may be event-triggered (`--> [*] : Ev`) or event-less.
 - **Substate `--> [*]`**: signals region completion. Instead of terminating, it fires the parent composite's **completion transition** (an unlabeled `Parent --> Target`), tearing down the region and handing off to `Target`.
 
 A composite can offer **guarded completion** targets — the substate exit fans out over every completion branch, and the first matching guard wins. A single unguarded branch acts as the default (`else`): it is tried after all guarded branches, whatever the declaration order:
@@ -234,7 +234,7 @@ StateB -> StateA : GoToA
 
 In this example, sending `GoToA` while in `StateA` defers it. Sending `GoToB` transitions to `StateB`, where the deferred `GoToA` fires and transitions back to `StateA`.
 
-The deferred event queue and associated `defer_event` function pointer are only generated when at least one state in the FSM uses `/defer`.
+The event method returns `Deferred` for a deferred event. Its later outcome is not reported.
 
 **Note on event parameter lifetimes:** Deferred events are stored in an internal queue until they can be processed, which means event parameters must live long enough to outlast the deferral. If your event parameter types contain references (e.g. `&str`, `&[u8]`), the borrowed data must remain valid until the deferred event is eventually consumed or discarded. In practice, prefer owned types (e.g. `String`, `Vec<u8>`) for event parameters when deferral is involved.
 
@@ -373,6 +373,7 @@ The following is generated:
 | **Data Trait** | `I{DiagramName}Data` | Shared `Context` and one data type per state |
 | **Actions Trait** | `I{DiagramName}Actions` | Trait defining action methods, requires the other two traits and `AsRef<Context>` |
 | **State ID Enum** | `{DiagramName}State` | Id of the innermost active state, returned by `{DiagramName}States::id()` |
+| **Event Outcome Enum** | `{DiagramName}EventOutcome` | Returned by every event method: `Handled`, `Deferred` or `Discarded` |
 | **States Enum** | `{DiagramName}States` | Active states with their data, returned by `state_of(&fsm)` |
 | **Substates Enum** | `{QualifiedState}States` | Substates of a composite state with their data |
 | **State Struct** | `{QualifiedState}` | A state's `data` and, for composites, its active `substate` |
@@ -387,7 +388,7 @@ From the elements given by the custom syntax the following is derived:
 
 | PlantUML Element | Generated Item | Naming Pattern |
 |-----------------|----------------|----------------|
-| **Event** | Method name of the FSM Struct | snake_case of event name |
+| **Event** | Method name of the FSM Struct, returning the Event Outcome Enum | snake_case of event name |
 | **Event** | Parameter type | `{EventName}Params` |
 | **Action** (Transition/Enter/Exit) | Method name of the Actions Trait | snake_case of action name |
 | **State** | Data type | `{QualifiedState}Data`, e.g. `SummerScorchingData` for `Summer::Scorching` |

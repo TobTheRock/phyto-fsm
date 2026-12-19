@@ -1,5 +1,4 @@
 mod calls;
-mod deferred;
 mod extract;
 mod generators;
 mod ident;
@@ -21,12 +20,10 @@ pub struct Options<'a> {
 
 pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCode> {
     let idents: ident::Idents = options.naming.render(fsm.name())?.into();
-    let deferred = deferred::DeferredEventsCodegen::new(&fsm, &idents, options.log_level);
     tree::check_generated_names(&fsm, &idents)?;
     let methods = signatures::methods(&fsm);
     let ctx = GenerationContext {
         fsm: &fsm,
-        deferred: &deferred,
         idents: &idents,
         methods,
         log_level: options.log_level,
@@ -61,7 +58,6 @@ pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCo
 
 pub struct GenerationContext<'a> {
     pub fsm: &'a fsm::UmlFsm,
-    pub deferred: &'a deferred::DeferredEventsCodegen,
     pub idents: &'a ident::Idents,
     pub methods: Vec<signatures::Method<'a>>,
     pub log_level: Option<log::Level>,
