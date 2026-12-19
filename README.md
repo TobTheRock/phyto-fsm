@@ -39,6 +39,7 @@ This way the design of the FSM is easy to grasp first hand and documentation and
 | Exit / final states | `--> [*]` ends the FSM (top level) or completes a composite region (substate), with optional guarded completion targets | [exit_states.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/exit_states.rs) [substate_exit.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/substate_exit.rs) [guarded_completion.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/guarded_completion.rs) |
 | Deferred events | Events deferred in one state are re-evaluated after transitioning to another state | [deferred_events.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/deferred_events.rs) |
 | Transition logging | Optional runtime logging via [log](https://docs.rs/log/latest/log/) crate | [four_seasons.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/four_seasons/main.rs) |
+| Async actions | All actions and guards `async`, safe to drop an event's future at any `.await` | [async_actions](https://github.com/TobTheRock/phytofsm/blob/main/tests/async_actions/main.rs) [async_door.rs](https://github.com/TobTheRock/phytofsm/blob/main/examples/async_door.rs) |
 | Custom naming templates | Override default naming patterns for generated types | [custom_naming.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/custom_naming.rs) |
 
 ### Missing Features
@@ -276,6 +277,34 @@ Furthermore:
 - Transitions between substates of the same parent do not trigger the parent's enter/exit actions
 - Internal transitions (no target) do not trigger any exit/enter actions
 - Self-transitions trigger both exit and enter actions (exit first, then enter)
+
+## Async Actions
+
+With `async_actions = true` every method of the actions trait is an `async fn`, and so are `start`,
+`start_default` and the event methods:
+
+```rust,ignore
+generate_fsm!(file_path = "door.puml", async_actions = true);
+
+impl door::IDoorActions for Door {
+    async fn swing_open(&mut self, _: &mut (), _: ()) { self.motor.open().await }
+    async fn is_unlocked(&self, _: &(), _: &()) -> bool { self.lock.is_open().await }
+    // ...
+}
+
+let mut fsm = door::start_default(door).await;
+let outcome = fsm.push(()).await; // Handled, Deferred or Discarded
+```
+
+- No executor is required; use any. The futures are `Send` if the actions and their data are.
+- Dropping an event's future, e.g. on a timeout, is safe at any `.await`. A transition commits its
+  target state in one synchronous step, so the machine is left in either the source or the target
+  state. Only the exit or entry actions not yet run are skipped. A direct transition left pending
+  runs at the next event.
+- The generated trait allows the `async_fn_in_trait` lint: generic code can't require `Send`
+  futures from it.
+
+See the [async door example](https://github.com/TobTheRock/phytofsm/blob/main/examples/async_door.rs).
 
 ## State Data
 
