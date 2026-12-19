@@ -42,5 +42,6 @@ pub fn call(
         MethodKind::Guard => quote::quote! { &params },
     });
     let args = data.chain(event);
-    quote::quote! { actions.#ident(#(#args),*) }
+    let awaited = ctx.asyncness.awaited();
+    quote::quote! { actions.#ident(#(#args),*) #awaited }
 }

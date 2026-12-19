@@ -116,7 +116,11 @@ fn generate_types_macro(
 }
 
 pub fn generate_action_trait(ctx: &GenerationContext) -> proc_macro2::TokenStream {
-    let methods = ctx.methods.iter().map(generate_method);
+    let asyncness = ctx.asyncness.keyword();
+    let methods = ctx
+        .methods
+        .iter()
+        .map(|method| generate_method(method, &asyncness));
 
     let event_params_trait = &ctx.idents.event_params_trait;
     let data_trait = &ctx.idents.data_trait;
@@ -144,12 +148,26 @@ pub fn generate_action_trait(ctx: &GenerationContext) -> proc_macro2::TokenStrea
          The implementation owns the shared context and hands it out via `AsRef`, so it can be read\n\
          from outside without exposing the actions.\n\
          \n\
-         Pass your implementation to [`start`] to start the machine.",
-        ctx.idents.fsm
+         Pass your implementation to [`start`] to start the machine.{}",
+        ctx.idents.fsm,
+        if ctx.asyncness.is_async() {
+            "\n\nEvery method is `async`. The machine stays valid if an event's future is dropped at\n\
+             any `.await`: a transition commits its target state in one synchronous step, so it\n\
+             is either in the source or the target state."
+        } else {
+            ""
+        }
     );
+    // `async fn` in a public trait doesn't let callers require `Send` futures, which is fine for
+    // concrete implementations: their futures are `Send` if their data is
+    let allow_async = ctx
+        .asyncness
+        .is_async()
+        .then(|| quote::quote! { #[allow(async_fn_in_trait)] });
 
     quote::quote! {
         #[doc = #trait_doc]
+        #allow_async
         pub trait #trait_ident:
             #event_params_trait + #data_trait + AsRef<<Self as #data_trait>::Context>
         {
@@ -158,7 +176,10 @@ pub fn generate_action_trait(ctx: &GenerationContext) -> proc_macro2::TokenStrea
     }
 }
 
-fn generate_method(method: &Method) -> proc_macro2::TokenStream {
+fn generate_method(
+    method: &Method,
+    asyncness: &proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
     let ident = method.name.ident();
     let doc = method_doc(method);
     let (receiver, data_ref) = match method.kind {
@@ -188,7 +209,7 @@ fn generate_method(method: &Method) -> proc_macro2::TokenStream {
     let params = data_params.chain(event_param);
     quote::quote! {
         #[doc = #doc]
-        fn #ident(#receiver, #(#params),*) #output;
+        #asyncness fn #ident(#receiver, #(#params),*) #output;
     }
 }
 

@@ -23,6 +23,7 @@ pub fn generate_transitions(ctx: &GenerationContext) -> Tokens {
         .filter(State::can_be_innermost)
         .flat_map(|state| direct_arms(ctx, &state));
     let defer_event = generate_defer_event(ctx);
+    let asyncness = ctx.asyncness.keyword();
 
     quote::quote! {
         #[allow(unused_variables, unreachable_patterns, irrefutable_let_patterns)]
@@ -35,7 +36,7 @@ pub fn generate_transitions(ctx: &GenerationContext) -> Tokens {
             // state: 1. guard (in the match guard), 2. action (creating the target's data),
             // 3. exit actions, 4. commit: replace the exited part with the target built by `new`
             // and owe its completion, 5. entry actions.
-            fn transition(&mut self, event: #event_enum<A>) -> #outcome {
+            #asyncness fn transition(&mut self, event: #event_enum<A>) -> #outcome {
                 let #region::Active(state) = &mut self.state else {
                     return #outcome::Unhandled;
                 };
@@ -48,7 +49,7 @@ pub fn generate_transitions(ctx: &GenerationContext) -> Tokens {
 
             // Direct transitions of the innermost active state, not based on an event. Returns
             // whether one was taken. Same steps as `transition`.
-            fn direct_transition(&mut self) -> bool {
+            #asyncness fn direct_transition(&mut self) -> bool {
                 let #region::Active(state) = &mut self.state else {
                     return false;
                 };
@@ -152,6 +153,7 @@ fn external_body(
 ) -> Tokens {
     let outcome = &ctx.idents.transition_outcome_enum;
     let region = &ctx.idents.region_enum;
+    let awaited = ctx.asyncness.awaited();
     let action = transition.action().map(|action| {
         let data = calls::data_of(&plan.source.chain());
         let call = calls::call(ctx, action, &data, transition.event().is_some());
@@ -166,7 +168,7 @@ fn external_body(
     if plan.is_final {
         return quote::quote! {
             #action
-            state.exit(actions);
+            state.exit(actions) #awaited;
             self.state = #region::Final;
             #outcome::Ended
         };
@@ -177,9 +179,9 @@ fn external_body(
         None => (
             quote::quote! {},
             Step {
-                exit: quote::quote! { state.exit(actions); },
+                exit: quote::quote! { state.exit(actions) #awaited; },
                 commit: quote::quote! { *state = #subtree; },
-                enter: quote::quote! { state.enter(actions); },
+                enter: quote::quote! { state.enter(actions) #awaited; },
             },
         ),
         // only the substates of the kept state are, reached again from the state in place
@@ -192,11 +194,11 @@ fn external_body(
                 if keep.has_optional_substate() {
                     quote::quote! {
                         if let Some(substates) = #sub.as_mut() {
-                            substates.#step(actions, #(#args),*);
+                            substates.#step(actions, #(#args),*) #awaited;
                         }
                     }
                 } else {
-                    quote::quote! { #sub.#step(actions, #(#args),*); }
+                    quote::quote! { #sub.#step(actions, #(#args),*) #awaited; }
                 }
             };
             (

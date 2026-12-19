@@ -331,8 +331,7 @@ struct DoorInner<A: IDoorActions> {
     actions: A,
     state: DoorRegion<DoorStates<A>>,
     // Events waiting to be processed: a `Completion` at the front, owed since the last commit,
-    // then the deferred events. Only generated when the FSM contains deferred events or direct
-    // transitions.
+    // then the deferred events.
     events: std::collections::VecDeque<DoorQueued<A>>,
 }
 
@@ -393,7 +392,6 @@ impl<A: IDoorActions> DoorInner<A> {
         }
     }
 
-    // Only generated if the FSM contains deferred events
     fn try_defer_event(&mut self, event: DoorEvent<A>) -> Option<DoorEvent<A>> {
         let DoorRegion::Active(state) = &self.state else {
             return Some(event);
@@ -407,7 +405,6 @@ impl<A: IDoorActions> DoorInner<A> {
         }
     }
 
-    // Only generated if the FSM contains deferred events
     fn defer_event(state: &DoorStates<A>, event: &DoorEvent<A>) -> bool {
         matches!((state, event), (DoorStates::Open(_), DoorEvent::Lock(_)))
     }

@@ -142,7 +142,7 @@ fn state_struct(ctx: &GenerationContext, state: &State<'_>) -> proc_macro2::Toke
 fn generate_behaviour(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let action_trait = &ctx.idents.action_trait;
     let states_enum = &ctx.idents.states_enum;
-    let top_dispatch = dispatch(&top_level(ctx), &[]);
+    let top_dispatch = dispatch(ctx, &top_level(ctx), &[]);
     let substates_dispatch = ctx
         .fsm
         .states()
@@ -150,7 +150,7 @@ fn generate_behaviour(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         .map(|composite| {
             let ident = composite.substates_enum_ident();
             let substates: Vec<_> = composite.substates().collect();
-            let dispatch = dispatch(&substates, &composite.chain());
+            let dispatch = dispatch(ctx, &substates, &composite.chain());
             quote::quote! {
                 #[allow(unused_variables, dead_code)]
                 impl<A: #action_trait> #ident<A> {
@@ -206,7 +206,12 @@ fn enclosing<'a>(state: &State<'a>) -> Vec<State<'a>> {
     state.parent().map(|p| p.chain()).unwrap_or_default()
 }
 
-fn dispatch(states: &[State<'_>], enclosing: &[State<'_>]) -> proc_macro2::TokenStream {
+fn dispatch(
+    ctx: &GenerationContext,
+    states: &[State<'_>],
+    enclosing: &[State<'_>],
+) -> proc_macro2::TokenStream {
+    let (asyncness, awaited) = (ctx.asyncness.keyword(), ctx.asyncness.awaited());
     let params = data_params(enclosing);
     let args = calls::data_of(enclosing);
     let arms = |step: proc_macro2::Ident| -> Vec<_> {
@@ -214,7 +219,7 @@ fn dispatch(states: &[State<'_>], enclosing: &[State<'_>]) -> proc_macro2::Token
             .iter()
             .map(|state| {
                 let variant = state.variant_ident();
-                quote::quote! { Self::#variant(state) => state.#step(actions, #(#args),*), }
+                quote::quote! { Self::#variant(state) => state.#step(actions, #(#args),*) #awaited, }
             })
             .collect()
     };
@@ -223,13 +228,13 @@ fn dispatch(states: &[State<'_>], enclosing: &[State<'_>]) -> proc_macro2::Token
         arms(quote::format_ident!("exit")),
     );
     quote::quote! {
-        fn enter(&mut self, actions: &mut A, #(#params),*) {
+        #asyncness fn enter(&mut self, actions: &mut A, #(#params),*) {
             match self {
                 #(#enter)*
             }
         }
 
-        fn exit(&mut self, actions: &mut A, #(#params),*) {
+        #asyncness fn exit(&mut self, actions: &mut A, #(#params),*) {
             match self {
                 #(#exit)*
             }
@@ -279,16 +284,17 @@ fn generate_enter_exit(
     } else {
         quote::quote! { data }
     };
+    let (asyncness, awaited) = (ctx.asyncness.keyword(), ctx.asyncness.awaited());
     let substate = state.is_composite().then(|| {
         let args = calls::mut_args(&args);
         if state.has_optional_substate() {
             quote::quote! {
                 if let Some(substate) = substate {
-                    substate.#name(actions, #(#args),*);
+                    substate.#name(actions, #(#args),*) #awaited;
                 }
             }
         } else {
-            quote::quote! { substate.#name(actions, #(#args),*); }
+            quote::quote! { substate.#name(actions, #(#args),*) #awaited; }
         }
     });
     let body = match step {
@@ -296,7 +302,7 @@ fn generate_enter_exit(
         Step::Exit => quote::quote! { #substate #action },
     };
     quote::quote! {
-        fn #name(&mut self, actions: &mut A, #(#params),*) {
+        #asyncness fn #name(&mut self, actions: &mut A, #(#params),*) {
             let Self { #fields } = self;
             #body
         }

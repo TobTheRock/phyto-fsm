@@ -16,6 +16,7 @@ type GeneratedCode = proc_macro2::TokenStream;
 pub struct Options<'a> {
     pub log_level: Option<log::Level>,
     pub naming: naming::NamingTemplate<'a>,
+    pub async_actions: bool,
 }
 
 pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCode> {
@@ -27,6 +28,7 @@ pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCo
         idents: &idents,
         methods,
         log_level: options.log_level,
+        asyncness: Asyncness(options.async_actions),
     };
 
     let event_params_trait = generators::generate_event_params_trait(&ctx);
@@ -61,6 +63,35 @@ pub struct GenerationContext<'a> {
     pub idents: &'a ident::Idents,
     pub methods: Vec<signatures::Method<'a>>,
     pub log_level: Option<log::Level>,
+    pub asyncness: Asyncness,
+}
+
+/// Whether actions, and so everything calling them, are `async`.
+#[derive(Clone, Copy)]
+pub struct Asyncness(bool);
+
+impl Asyncness {
+    /// `async` in front of a `fn`, if async.
+    pub fn keyword(self) -> GeneratedCode {
+        if self.0 {
+            quote::quote! { async }
+        } else {
+            quote::quote! {}
+        }
+    }
+
+    /// `.await` after a call, if async.
+    pub fn awaited(self) -> GeneratedCode {
+        if self.0 {
+            quote::quote! { .await }
+        } else {
+            quote::quote! {}
+        }
+    }
+
+    pub fn is_async(self) -> bool {
+        self.0
+    }
 }
 
 #[cfg(test)]
@@ -125,5 +156,15 @@ mod tests {
             ..Default::default()
         };
         test_all_generators_with_options(&options, "logging_options");
+    }
+
+    #[test]
+    fn all_generators_async_actions() {
+        let options = Options {
+            log_level: Some(log::Level::Info),
+            async_actions: true,
+            ..Default::default()
+        };
+        test_all_generators_with_options(&options, "async_options");
     }
 }

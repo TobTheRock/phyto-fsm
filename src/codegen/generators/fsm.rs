@@ -19,6 +19,7 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let event_params_trait = &ctx.idents.event_params_trait;
     let region = &ctx.idents.region_enum;
     let event_outcome = &ctx.idents.event_outcome_enum;
+    let (asyncness, awaited) = (ctx.asyncness.keyword(), ctx.asyncness.awaited());
 
     let initial = ctx.fsm.initial_state();
     let initial_data = initial.data_type_ident();
@@ -38,8 +39,8 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         let doc = format!("Triggers a `{}` event", event.ident());
         quote::quote! {
             #[doc = #doc]
-            pub fn #fn_ident(&mut self, params: <A as #event_params_trait>::#params_ident) -> #event_outcome {
-                self.0.run_event_loop(#event_enum::#event_ident(params))
+            pub #asyncness fn #fn_ident(&mut self, params: <A as #event_params_trait>::#params_ident) -> #event_outcome {
+                self.0.run_event_loop(#event_enum::#event_ident(params)) #awaited
             }
         }
     });
@@ -59,16 +60,16 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         pub struct #fsm<A: #action>(#fsm_inner<A>);
 
         #[doc = #initial_doc]
-        pub fn start<A: #action>(actions: A, initial: A::#initial_data) -> #fsm<A> {
-            #fsm(#fsm_inner::start(actions, initial))
+        pub #asyncness fn start<A: #action>(actions: A, initial: A::#initial_data) -> #fsm<A> {
+            #fsm(#fsm_inner::start(actions, initial) #awaited)
         }
 
         #[doc = #initial_default_doc]
-        pub fn start_default<A: #action>(actions: A) -> #fsm<A>
+        pub #asyncness fn start_default<A: #action>(actions: A) -> #fsm<A>
         where
             A::#initial_data: Default,
         {
-            start(actions, Default::default())
+            start(actions, Default::default()) #awaited
         }
 
         // Accessors are free functions rather than methods, so they can't clash with the event
@@ -107,6 +108,7 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let outcome = &ctx.idents.transition_outcome_enum;
     let queued = &ctx.idents.queued_enum;
     let event_outcome = &ctx.idents.event_outcome_enum;
+    let (asyncness, awaited) = (ctx.asyncness.keyword(), ctx.asyncness.awaited());
 
     let initial = ctx.fsm.initial_state();
     let initial_data = initial.data_type_ident();
@@ -173,16 +175,16 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         where
             A: #action,
         {
-            fn start(actions: A, initial: A::#initial_data) -> Self {
+            #asyncness fn start(actions: A, initial: A::#initial_data) -> Self {
                 let mut fsm = Self {
                     actions,
                     state: #region::Active(#initial_state),
                     events: std::collections::VecDeque::from([#queued::Completion]),
                 };
                 if let #region::Active(state) = &mut fsm.state {
-                    state.enter(&mut fsm.actions);
+                    state.enter(&mut fsm.actions) #awaited;
                 }
-                fsm.complete();
+                fsm.complete() #awaited;
                 fsm
             }
 
@@ -190,29 +192,29 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
 
             // Processes the event, then the events deferred before it, taken one at a time.
             // Returns the outcome of `event` itself.
-            fn run_event_loop(&mut self, event: #event_enum<A>) -> #event_outcome {
-                self.complete();
+            #asyncness fn run_event_loop(&mut self, event: #event_enum<A>) -> #event_outcome {
+                self.complete() #awaited;
                 let deferred = self.events.len();
-                let outcome = self.process_event(event);
+                let outcome = self.process_event(event) #awaited;
                 for _ in 0..deferred {
                     // A completion is always handled right after its commit, so only events are left
                     let Some(#queued::Event(event)) = self.events.pop_front() else {
                         break;
                     };
-                    self.process_event(event);
+                    self.process_event(event) #awaited;
                 }
                 outcome
             }
 
-            fn process_event(&mut self, event: #event_enum<A>) -> #event_outcome {
+            #asyncness fn process_event(&mut self, event: #event_enum<A>) -> #event_outcome {
                 let Some(event) = self.try_defer_event(event) else {
                     return #event_outcome::Deferred;
                 };
                 #capture_event
-                let outcome = self.transition(event);
+                let outcome = self.transition(event) #awaited;
                 if outcome == #outcome::Changed || outcome == #outcome::Ended {
                     #log_event
-                    self.complete();
+                    self.complete() #awaited;
                 }
                 match outcome {
                     #outcome::Unhandled => #event_outcome::Discarded,
@@ -237,10 +239,10 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
 
             // Handles the completion at the front of the queue: takes the direct transitions of
             // the active state, one after another. The completion is removed once none is taken.
-            fn complete(&mut self) {
+            #asyncness fn complete(&mut self) {
                 while matches!(self.events.front(), Some(#queued::Completion)) {
                     #capture_direct
-                    if self.direct_transition() {
+                    if self.direct_transition() #awaited {
                         #log_direct
                     } else {
                         self.events.pop_front();
