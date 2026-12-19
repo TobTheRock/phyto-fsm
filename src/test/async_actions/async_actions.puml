@@ -1,0 +1,16 @@
+@startuml Door
+
+[*] --> Closed
+Closed : Lock / EngageLock
+Closed --> Open : Push [IsUnlocked] / SwingOpen
+
+state Open {
+  Open : entry / StartTimer
+  Open : exit / StopTimer
+  Open : Lock / defer
+  [*] --> Swinging
+  Swinging --> Resting : [HasStopped]
+}
+Open --> Closed : Pull
+
+@enduml

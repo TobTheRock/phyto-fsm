@@ -1,4 +1,4 @@
-use crate::codegen::{GenerationContext, extract};
+use crate::codegen::{GenerationContext, extract, tree};
 
 pub fn generate_fsm(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let machine = generate_machine(ctx);
@@ -18,7 +18,8 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let event_enum = &ctx.idents.event_enum;
     let event_params_trait = &ctx.idents.event_params_trait;
     let region = &ctx.idents.region_enum;
-    let entry_method = &ctx.deferred.entry_method;
+    let event_outcome = &ctx.idents.event_outcome_enum;
+    let (asyncness, awaited) = (ctx.asyncness.keyword(), ctx.asyncness.awaited());
 
     let initial = ctx.fsm.initial_state();
     let initial_data = initial.data_type_ident();
@@ -38,26 +39,37 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         let doc = format!("Triggers a `{}` event", event.ident());
         quote::quote! {
             #[doc = #doc]
-            pub fn #fn_ident(&mut self, params: <A as #event_params_trait>::#params_ident) {
-                self.0.#entry_method(#event_enum::#event_ident(params));
+            pub #asyncness fn #fn_ident(&mut self, params: <A as #event_params_trait>::#params_ident) -> #event_outcome {
+                self.0.run_event_loop(#event_enum::#event_ident(params)) #awaited
             }
         }
     });
 
     quote::quote! {
+        #[doc = "What happened to an event"]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum #event_outcome {
+            #[doc = "A transition (external or internal) ran for it"]
+            Handled,
+            #[doc = "It was queued, and is processed after the next state change"]
+            Deferred,
+            #[doc = "Nothing handled it: no transition for it in the active state, every guard was false, or the machine has ended"]
+            Discarded,
+        }
+
         pub struct #fsm<A: #action>(#fsm_inner<A>);
 
         #[doc = #initial_doc]
-        pub fn start<A: #action>(actions: A, initial: A::#initial_data) -> #fsm<A> {
-            #fsm(#fsm_inner::start(actions, initial))
+        pub #asyncness fn start<A: #action>(actions: A, initial: A::#initial_data) -> #fsm<A> {
+            #fsm(#fsm_inner::start(actions, initial) #awaited)
         }
 
         #[doc = #initial_default_doc]
-        pub fn start_default<A: #action>(actions: A) -> #fsm<A>
+        pub #asyncness fn start_default<A: #action>(actions: A) -> #fsm<A>
         where
             A::#initial_data: Default,
         {
-            start(actions, Default::default())
+            start(actions, Default::default()) #awaited
         }
 
         // Accessors are free functions rather than methods, so they can't clash with the event
@@ -85,41 +97,60 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     }
 }
 
-/// The machine's internals: the region holding the state, the outcome of a transition and the
-/// event loop running transitions.
+/// The machine's internals: the region holding the state, the event queue and the event loop
+/// running transitions.
 fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let fsm_inner = &ctx.idents.fsm_inner;
     let action = &ctx.idents.action_trait;
     let states_enum = &ctx.idents.states_enum;
     let event_enum = &ctx.idents.event_enum;
     let region = &ctx.idents.region_enum;
-    let outcome = &ctx.idents.outcome_enum;
+    let outcome = &ctx.idents.transition_outcome_enum;
+    let queued = &ctx.idents.queued_enum;
+    let event_outcome = &ctx.idents.event_outcome_enum;
+    let (asyncness, awaited) = (ctx.asyncness.keyword(), ctx.asyncness.awaited());
 
-    let deferred_field = &ctx.deferred.fsm_field;
-    let deferred_init = &ctx.deferred.fsm_init_field;
-    let entry_point = &ctx.deferred.entry_point;
     let initial = ctx.fsm.initial_state();
     let initial_data = initial.data_type_ident();
-    let initial_variant = initial.variant_ident();
-    let initial_struct = initial.struct_ident();
-    let (capture_event, log_event, log_direct) = log_statements(ctx);
+    let initial_state = tree::built(ctx, &initial, quote::quote! { initial });
+    let Logging {
+        current,
+        capture_event,
+        log_event,
+        capture_direct,
+        log_direct,
+        log_deferral,
+    } = logging(ctx);
 
     quote::quote! {
+        // An entry of the event queue. The completion is kept apart from the diagram's events, so
+        // it can't clash with an event called `Completion`.
+        enum #queued<A: #action> {
+            // The active state has been entered, its direct transitions are due
+            Completion,
+            // A deferred event
+            Event(#event_enum<A>),
+        }
+
         // A region is either in one of its states or has reached its final state. The machine is
         // the top-level region. Kept apart from the diagram's states, so `Final` can't clash with
-        // a state name. `Final` is also the placeholder while a transition is in progress.
+        // a state name. With the state changed in place, `Final` only ever means "ended".
         enum #region<S> {
             Active(S),
+            #[allow(dead_code)]
             Final,
         }
 
-        // Outcome of handling an event: the state is moved through the handler and handed back
+        // What one transition step did. The state itself stays in the machine.
+        #[derive(PartialEq)]
         #[allow(dead_code)]
-        enum #outcome<A: #action> {
-            // ignored or internal transition
-            Unchanged(#states_enum<A>),
-            // external transition, may enable direct transitions
-            Changed(#states_enum<A>),
+        enum #outcome {
+            // no transition for the event, or every guard was false
+            Unhandled,
+            // an internal transition ran, the state is unchanged
+            Internal,
+            // an external transition, may enable direct transitions
+            Changed,
             // the machine reached its final state
             Ended,
         }
@@ -127,113 +158,140 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         struct #fsm_inner<A: #action> {
             actions: A,
             state: #region<#states_enum<A>>,
-            #deferred_field
+            // Events waiting to be processed: a `Completion` at the front, owed since the last
+            // commit, then the deferred events.
+            events: std::collections::VecDeque<#queued<A>>,
+        }
+
+        // Called at every commit, in the same step: the entered state's direct transitions are
+        // due. Idempotent, so a chain of direct transitions keeps a single completion.
+        fn owe_completion<A: #action>(events: &mut std::collections::VecDeque<#queued<A>>) {
+            if !matches!(events.front(), Some(#queued::Completion)) {
+                events.push_front(#queued::Completion);
+            }
         }
 
         impl<A> #fsm_inner<A>
         where
             A: #action,
         {
-            fn start(mut actions: A, initial: A::#initial_data) -> Self {
-                let state = #states_enum::#initial_variant(#initial_struct::enter(&mut actions, initial));
+            #asyncness fn start(actions: A, initial: A::#initial_data) -> Self {
                 let mut fsm = Self {
                     actions,
-                    state: #region::Active(state),
-                    #deferred_init
+                    state: #region::Active(#initial_state),
+                    events: std::collections::VecDeque::from([#queued::Completion]),
                 };
-                fsm.try_direct_transition();
+                if let #region::Active(state) = &mut fsm.state {
+                    state.enter(&mut fsm.actions) #awaited;
+                }
+                fsm.complete() #awaited;
                 fsm
             }
 
             // --- Events ---
 
-            #entry_point
+            // Processes the event, then the events deferred before it, taken one at a time.
+            // Returns the outcome of `event` itself.
+            #asyncness fn run_event_loop(&mut self, event: #event_enum<A>) -> #event_outcome {
+                self.complete() #awaited;
+                let deferred = self.events.len();
+                let outcome = self.process_event(event) #awaited;
+                for _ in 0..deferred {
+                    // A completion is always handled right after its commit, so only events are left
+                    let Some(#queued::Event(event)) = self.events.pop_front() else {
+                        break;
+                    };
+                    self.process_event(event) #awaited;
+                }
+                outcome
+            }
 
-            fn try_event_based_transition(&mut self, event: #event_enum<A>) -> bool {
-                let Some(state) = self.take_state() else {
-                    return false;
+            #asyncness fn process_event(&mut self, event: #event_enum<A>) -> #event_outcome {
+                let Some(event) = self.try_defer_event(event) else {
+                    return #event_outcome::Deferred;
                 };
                 #capture_event
-                let outcome = Self::transition(&mut self.actions, state, event);
-                let changed = self.apply(outcome);
-                #log_event
-                changed
+                let outcome = self.transition(event) #awaited;
+                if outcome == #outcome::Changed || outcome == #outcome::Ended {
+                    #log_event
+                    self.complete() #awaited;
+                }
+                match outcome {
+                    #outcome::Unhandled => #event_outcome::Discarded,
+                    _ => #event_outcome::Handled,
+                }
+            }
+
+            fn try_defer_event(&mut self, event: #event_enum<A>) -> Option<#event_enum<A>> {
+                let #region::Active(state) = &self.state else {
+                    return Some(event);
+                };
+                if Self::defer_event(state, &event) {
+                    #log_deferral
+                    self.events.push_back(#queued::Event(event));
+                    None
+                } else {
+                    Some(event)
+                }
             }
 
             // --- Direct transitions ---
 
-            fn try_direct_transition(&mut self) {
-                while let Some(state) = self.take_state() {
-                    let from = state.id();
-                    let outcome = Self::direct_transition(&mut self.actions, state);
-                    if !self.apply(outcome) {
-                        return;
+            // Handles the completion at the front of the queue: takes the direct transitions of
+            // the active state, one after another. The completion is removed once none is taken.
+            #asyncness fn complete(&mut self) {
+                while matches!(self.events.front(), Some(#queued::Completion)) {
+                    #capture_direct
+                    if self.direct_transition() #awaited {
+                        #log_direct
+                    } else {
+                        self.events.pop_front();
                     }
-                    #log_direct
                 }
             }
 
-            // --- State handling ---
-
-            // Moves the state out for a transition, leaving `Final` behind until it is put back.
-            // None if the machine has ended.
-            fn take_state(&mut self) -> Option<#states_enum<A>> {
-                match std::mem::replace(&mut self.state, #region::Final) {
-                    #region::Active(state) => Some(state),
-                    #region::Final => None,
-                }
-            }
-
-            // Puts the outcome of a transition back, returns whether the state changed.
-            fn apply(&mut self, outcome: #outcome<A>) -> bool {
-                match outcome {
-                    #outcome::Unchanged(state) => {
-                        self.state = #region::Active(state);
-                        false
-                    }
-                    #outcome::Changed(state) => {
-                        self.state = #region::Active(state);
-                        true
-                    }
-                    #outcome::Ended => true,
-                }
-            }
+            #current
         }
     }
 }
 
 /// Logging of transitions, empty without a log level.
-fn log_statements(
-    ctx: &GenerationContext,
-) -> (
-    proc_macro2::TokenStream,
-    proc_macro2::TokenStream,
-    proc_macro2::TokenStream,
-) {
+#[derive(Default)]
+struct Logging {
+    current: proc_macro2::TokenStream,
+    capture_event: proc_macro2::TokenStream,
+    log_event: proc_macro2::TokenStream,
+    capture_direct: proc_macro2::TokenStream,
+    log_direct: proc_macro2::TokenStream,
+    log_deferral: proc_macro2::TokenStream,
+}
+
+fn logging(ctx: &GenerationContext) -> Logging {
     let Some(level) = ctx.log_level else {
-        return Default::default();
+        return Logging::default();
     };
     let level = log_level_token(level);
     let region = &ctx.idents.region_enum;
-    let log_event = format!("{}: {{}} -[{{}}]-> {{}}", ctx.fsm.name());
-    let log_direct = format!("{}: {{}} -[direct]-> {{}}", ctx.fsm.name());
-    let current = quote::quote! {
-        match &self.state {
-            #region::Active(state) => state.id().to_string(),
-            #region::Final => "[*]".to_string(),
-        }
-    };
-    (
-        quote::quote! { let (from, event_name) = (state.id(), event.to_string()); },
-        quote::quote! {
-            if changed {
-                ::log::log!(#level, #log_event, from, event_name, #current);
+    let name = ctx.fsm.name();
+    let log_event = format!("{name}: {{}} -[{{}}]-> {{}}");
+    let log_direct = format!("{name}: {{}} -[direct]-> {{}}");
+    let log_deferral = format!("{name}: deferring event {{}}");
+    Logging {
+        current: quote::quote! {
+            // Name of the active state for logging
+            fn current(&self) -> String {
+                match &self.state {
+                    #region::Active(state) => state.id().to_string(),
+                    #region::Final => "[*]".to_string(),
+                }
             }
         },
-        quote::quote! {
-            ::log::log!(#level, #log_direct, from, #current);
-        },
-    )
+        capture_event: quote::quote! { let (from, event_name) = (self.current(), event.to_string()); },
+        log_event: quote::quote! { ::log::log!(#level, #log_event, from, event_name, self.current()); },
+        capture_direct: quote::quote! { let from = self.current(); },
+        log_direct: quote::quote! { ::log::log!(#level, #log_direct, from, self.current()); },
+        log_deferral: quote::quote! { ::log::log!(#level, #log_deferral, event); },
+    }
 }
 
 pub fn log_level_token(level: log::Level) -> proc_macro2::TokenStream {

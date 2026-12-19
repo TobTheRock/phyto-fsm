@@ -8,6 +8,7 @@ pub struct Options {
     pub sub_fsms: Vec<String>,
     pub naming_path: Option<String>,
     pub log_level: Option<log::Level>,
+    pub async_actions: bool,
 }
 
 impl Options {
@@ -17,6 +18,7 @@ impl Options {
             sub_fsms: Vec::new(),
             naming_path: None,
             log_level: None,
+            async_actions: false,
         })
     }
 
@@ -28,6 +30,7 @@ impl Options {
         let mut sub_fsms = None;
         let mut naming_path = None;
         let mut log_level = None;
+        let mut async_actions = None;
 
         for pair in parsed_pairs {
             let (key, was_set) = match pair {
@@ -36,6 +39,9 @@ impl Options {
                 OptionKeyValue::Naming(path) => ("naming", naming_path.replace(path).is_some()),
                 OptionKeyValue::LogLevel(level) => {
                     ("log_level", log_level.replace(level).is_some())
+                }
+                OptionKeyValue::AsyncActions(value) => {
+                    ("async_actions", async_actions.replace(value).is_some())
                 }
             };
             if was_set {
@@ -53,6 +59,7 @@ impl Options {
             sub_fsms: sub_fsms.unwrap_or_default(),
             naming_path,
             log_level,
+            async_actions: async_actions.unwrap_or_default(),
         })
     }
 }
@@ -88,6 +95,7 @@ enum OptionKeyValue {
     SubFsms(Vec<String>),
     LogLevel(log::Level),
     Naming(String),
+    AsyncActions(bool),
 }
 
 impl Parse for OptionKeyValue {
@@ -120,9 +128,13 @@ impl Parse for OptionKeyValue {
                 &input.parse()?,
                 "Naming template path",
             )?)),
+            "async_actions" => Ok(OptionKeyValue::AsyncActions(
+                input.parse::<syn::LitBool>()?.value,
+            )),
             _ => Err(syn::Error::new(
                 key.span(),
-                "Unknown option key. Expected 'file_path', 'sub_fsms', 'log_level', or 'naming'",
+                "Unknown option key. Expected 'file_path', 'sub_fsms', 'log_level', 'naming' or \
+                 'async_actions'",
             )),
         }
     }
@@ -239,6 +251,22 @@ mod test {
         let tokens = quote::quote!(file_path = "path/to/fsm.puml", log_level = "INVALID");
         let result = Options::parse.parse2(tokens);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_async_actions() {
+        let parse = |tokens| Options::parse.parse2(tokens).unwrap().async_actions;
+        assert!(!parse(quote::quote!(file_path = "fsm.puml")));
+        assert!(!parse(quote::quote!(
+            file_path = "fsm.puml",
+            async_actions = false
+        )));
+        assert!(parse(quote::quote!(
+            file_path = "fsm.puml",
+            async_actions = true
+        )));
+        let not_a_bool = quote::quote!(file_path = "fsm.puml", async_actions = "true");
+        assert!(Options::parse.parse2(not_a_bool).is_err());
     }
 
     #[test]

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::fsm;
 mod actions;
+mod async_actions;
 mod composite_states;
 mod deferred_events;
 mod exit_states;
@@ -53,6 +54,7 @@ impl FsmTestData {
             Self::direct_transitions(),
             Self::deferred_events(),
             Self::client(),
+            Self::async_actions(),
         ]
         .into_iter()
     }

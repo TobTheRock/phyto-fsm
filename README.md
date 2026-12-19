@@ -39,6 +39,7 @@ This way the design of the FSM is easy to grasp first hand and documentation and
 | Exit / final states | `--> [*]` ends the FSM (top level) or completes a composite region (substate), with optional guarded completion targets | [exit_states.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/exit_states.rs) [substate_exit.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/substate_exit.rs) [guarded_completion.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/guarded_completion.rs) |
 | Deferred events | Events deferred in one state are re-evaluated after transitioning to another state | [deferred_events.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/deferred_events.rs) |
 | Transition logging | Optional runtime logging via [log](https://docs.rs/log/latest/log/) crate | [four_seasons.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/four_seasons/main.rs) |
+| Async actions | All actions and guards `async`, safe to drop an event's future at any `.await` | [async_actions](https://github.com/TobTheRock/phytofsm/blob/main/tests/async_actions/main.rs) [async_door.rs](https://github.com/TobTheRock/phytofsm/blob/main/examples/async_door.rs) |
 | Custom naming templates | Override default naming patterns for generated types | [custom_naming.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/custom_naming.rs) |
 
 ### Missing Features
@@ -176,7 +177,7 @@ state Working {
 Working --> Done
 ```
 
-- **Top-level `--> [*]`**: the FSM reaches its final state. `state_of(&fsm)` returns `None` and further events are no-ops. The exit may be event-triggered (`--> [*] : Ev`) or event-less.
+- **Top-level `--> [*]`**: the FSM reaches its final state. `state_of(&fsm)` returns `None` and further events are `Discarded`. The exit may be event-triggered (`--> [*] : Ev`) or event-less.
 - **Substate `--> [*]`**: signals region completion. Instead of terminating, it fires the parent composite's **completion transition** (an unlabeled `Parent --> Target`), tearing down the region and handing off to `Target`.
 
 A composite can offer **guarded completion** targets — the substate exit fans out over every completion branch, and the first matching guard wins. A single unguarded branch acts as the default (`else`): it is tried after all guarded branches, whatever the declaration order:
@@ -234,7 +235,7 @@ StateB -> StateA : GoToA
 
 In this example, sending `GoToA` while in `StateA` defers it. Sending `GoToB` transitions to `StateB`, where the deferred `GoToA` fires and transitions back to `StateA`.
 
-The deferred event queue and associated `defer_event` function pointer are only generated when at least one state in the FSM uses `/defer`.
+The event method returns `Deferred` for a deferred event. Its later outcome is not reported.
 
 **Note on event parameter lifetimes:** Deferred events are stored in an internal queue until they can be processed, which means event parameters must live long enough to outlast the deferral. If your event parameter types contain references (e.g. `&str`, `&[u8]`), the borrowed data must remain valid until the deferred event is eventually consumed or discarded. In practice, prefer owned types (e.g. `String`, `Vec<u8>`) for event parameters when deferral is involved.
 
@@ -276,6 +277,34 @@ Furthermore:
 - Transitions between substates of the same parent do not trigger the parent's enter/exit actions
 - Internal transitions (no target) do not trigger any exit/enter actions
 - Self-transitions trigger both exit and enter actions (exit first, then enter)
+
+## Async Actions
+
+With `async_actions = true` every method of the actions trait is an `async fn`, and so are `start`,
+`start_default` and the event methods:
+
+```rust,ignore
+generate_fsm!(file_path = "door.puml", async_actions = true);
+
+impl door::IDoorActions for Door {
+    async fn swing_open(&mut self, _: &mut (), _: ()) { self.motor.open().await }
+    async fn is_unlocked(&self, _: &(), _: &()) -> bool { self.lock.is_open().await }
+    // ...
+}
+
+let mut fsm = door::start_default(door).await;
+let outcome = fsm.push(()).await; // Handled, Deferred or Discarded
+```
+
+- No executor is required; use any. The futures are `Send` if the actions and their data are.
+- Dropping an event's future, e.g. on a timeout, is safe at any `.await`. A transition commits its
+  target state in one synchronous step, so the machine is left in either the source or the target
+  state. Only the exit or entry actions not yet run are skipped. A direct transition left pending
+  runs at the next event.
+- The generated trait allows the `async_fn_in_trait` lint: generic code can't require `Send`
+  futures from it.
+
+See the [async door example](https://github.com/TobTheRock/phytofsm/blob/main/examples/async_door.rs).
 
 ## State Data
 
@@ -373,6 +402,7 @@ The following is generated:
 | **Data Trait** | `I{DiagramName}Data` | Shared `Context` and one data type per state |
 | **Actions Trait** | `I{DiagramName}Actions` | Trait defining action methods, requires the other two traits and `AsRef<Context>` |
 | **State ID Enum** | `{DiagramName}State` | Id of the innermost active state, returned by `{DiagramName}States::id()` |
+| **Event Outcome Enum** | `{DiagramName}EventOutcome` | Returned by every event method: `Handled`, `Deferred` or `Discarded` |
 | **States Enum** | `{DiagramName}States` | Active states with their data, returned by `state_of(&fsm)` |
 | **Substates Enum** | `{QualifiedState}States` | Substates of a composite state with their data |
 | **State Struct** | `{QualifiedState}` | A state's `data` and, for composites, its active `substate` |
@@ -387,7 +417,7 @@ From the elements given by the custom syntax the following is derived:
 
 | PlantUML Element | Generated Item | Naming Pattern |
 |-----------------|----------------|----------------|
-| **Event** | Method name of the FSM Struct | snake_case of event name |
+| **Event** | Method name of the FSM Struct, returning the Event Outcome Enum | snake_case of event name |
 | **Event** | Parameter type | `{EventName}Params` |
 | **Action** (Transition/Enter/Exit) | Method name of the Actions Trait | snake_case of action name |
 | **State** | Data type | `{QualifiedState}Data`, e.g. `SummerScorchingData` for `Summer::Scorching` |

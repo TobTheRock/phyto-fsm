@@ -15,7 +15,9 @@ pub struct Idents {
     pub state_id_enum: proc_macro2::Ident,
     pub states_enum: proc_macro2::Ident,
     pub region_enum: proc_macro2::Ident,
-    pub outcome_enum: proc_macro2::Ident,
+    pub transition_outcome_enum: proc_macro2::Ident,
+    pub queued_enum: proc_macro2::Ident,
+    pub event_outcome_enum: proc_macro2::Ident,
 }
 
 impl Idents {
@@ -31,7 +33,9 @@ impl Idents {
             self.state_id_enum.clone(),
             self.states_enum.clone(),
             self.region_enum.clone(),
-            self.outcome_enum.clone(),
+            self.transition_outcome_enum.clone(),
+            self.queued_enum.clone(),
+            self.event_outcome_enum.clone(),
             quote::format_ident!("NoEventData"),
         ]
     }
@@ -51,7 +55,9 @@ impl From<RenderedNames> for Idents {
             state_id_enum: quote::format_ident!("{}", names.state_id_enum),
             states_enum: quote::format_ident!("{}", names.states_enum),
             region_enum: quote::format_ident!("{}Region", names.fsm),
-            outcome_enum: quote::format_ident!("{}Outcome", names.fsm),
+            transition_outcome_enum: quote::format_ident!("{}TransitionOutcome", names.fsm),
+            queued_enum: quote::format_ident!("{}Queued", names.fsm),
+            event_outcome_enum: quote::format_ident!("{}", names.event_outcome_enum),
         }
     }
 }

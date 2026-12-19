@@ -1,7 +1,7 @@
 //! The transitions of the machine: event and direct transitions, and the deferral of events.
 
 use crate::codegen::GenerationContext;
-use crate::codegen::calls::{self, DataArg};
+use crate::codegen::calls;
 use crate::codegen::tree::{self, Reach, TransitionPlan};
 use crate::fsm::{State, Transition};
 
@@ -10,9 +10,9 @@ type Tokens = proc_macro2::TokenStream;
 pub fn generate_transitions(ctx: &GenerationContext) -> Tokens {
     let fsm_inner = &ctx.idents.fsm_inner;
     let action_trait = &ctx.idents.action_trait;
-    let states_enum = &ctx.idents.states_enum;
     let event_enum = &ctx.idents.event_enum;
-    let outcome = &ctx.idents.outcome_enum;
+    let region = &ctx.idents.region_enum;
+    let outcome = &ctx.idents.transition_outcome_enum;
 
     let event_arms = post_order(ctx)
         .into_iter()
@@ -23,30 +23,42 @@ pub fn generate_transitions(ctx: &GenerationContext) -> Tokens {
         .filter(State::can_be_innermost)
         .flat_map(|state| direct_arms(ctx, &state));
     let defer_event = generate_defer_event(ctx);
+    let asyncness = ctx.asyncness.keyword();
 
     quote::quote! {
-        #[allow(unused_variables, unused_mut)]
+        #[allow(unused_variables, unreachable_patterns, irrefutable_let_patterns)]
         impl<A: #action_trait> #fsm_inner<A> {
-            // Transitions based on an event. Arms of substates come before those of their
-            // composite state, so an event not handled by (or guarded out in) a substate falls
-            // through to its parent. Within a state guarded transitions come first, an unguarded
-            // one is the default.
-            // Order within a transition: guard, action (creating the target's data), exit, enter.
-            fn transition(actions: &mut A, state: #states_enum<A>, event: #event_enum<A>) -> #outcome<A> {
-                match (state, event) {
+            // Transitions based on an event, on the state in place. Arms of substates come before
+            // those of their composite state, so an event not handled by (or guarded out in) a
+            // substate falls through to its parent. Within a state guarded transitions come first,
+            // an unguarded one is the default.
+            // Steps of an external transition, the commit being the only change of the active
+            // state: 1. guard (in the match guard), 2. action (creating the target's data),
+            // 3. exit actions, 4. commit: replace the exited part with the target built by `new`
+            // and owe its completion, 5. entry actions.
+            #asyncness fn transition(&mut self, event: #event_enum<A>) -> #outcome {
+                let #region::Active(state) = &mut self.state else {
+                    return #outcome::Unhandled;
+                };
+                let (actions, events) = (&mut self.actions, &mut self.events);
+                match (&mut *state, event) {
                     #(#event_arms)*
-                    #[allow(unreachable_patterns)]
-                    (state, _) => #outcome::Unchanged(state),
+                    _ => #outcome::Unhandled,
                 }
             }
 
-            // Direct transitions of the innermost active state, not based on an event
-            fn direct_transition(actions: &mut A, state: #states_enum<A>) -> #outcome<A> {
-                match state {
+            // Direct transitions of the innermost active state, not based on an event. Returns
+            // whether one was taken. Same steps as `transition`.
+            #asyncness fn direct_transition(&mut self) -> bool {
+                let #region::Active(state) = &mut self.state else {
+                    return false;
+                };
+                let (actions, events) = (&mut self.actions, &mut self.events);
+                let taken = match &mut *state {
                     #(#direct_arms)*
-                    #[allow(unreachable_patterns)]
-                    state => #outcome::Unchanged(state),
-                }
+                    _ => #outcome::Unhandled,
+                };
+                taken != #outcome::Unhandled
             }
 
             #defer_event
@@ -86,7 +98,7 @@ fn event_arms(ctx: &GenerationContext, state: &State<'_>) -> Vec<Tokens> {
             let pattern = tree::bind_pattern(ctx, state, Reach::Active);
             let guard = guard(ctx, &transition, true);
             let body = match TransitionPlan::new(&transition) {
-                Some(plan) => external_body(ctx, &transition, &plan, Reach::Active),
+                Some(plan) => external_body(ctx, &transition, &plan),
                 None => internal_body(ctx, &transition),
             };
             Some(quote::quote! {
@@ -104,7 +116,7 @@ fn direct_arms(ctx: &GenerationContext, state: &State<'_>) -> Vec<Tokens> {
             let plan = TransitionPlan::new(&transition)?;
             let pattern = tree::bind_pattern(ctx, state, Reach::Innermost);
             let guard = guard(ctx, &transition, false);
-            let body = external_body(ctx, &transition, &plan, Reach::Innermost);
+            let body = external_body(ctx, &transition, &plan);
             Some(quote::quote! { #pattern #guard => { #body } })
         })
         .collect()
@@ -113,7 +125,7 @@ fn direct_arms(ctx: &GenerationContext, state: &State<'_>) -> Vec<Tokens> {
 fn guard(ctx: &GenerationContext, transition: &Transition<'_>, with_event: bool) -> Tokens {
     match transition.guard() {
         Some(guard) => {
-            let data = DataArg::owned_data_of(&transition.source().chain());
+            let data = calls::data_of(&transition.source().chain());
             let call = calls::call(ctx, guard, &data, with_event);
             quote::quote! { if #call }
         }
@@ -122,17 +134,15 @@ fn guard(ctx: &GenerationContext, transition: &Transition<'_>, with_event: bool)
 }
 
 fn internal_body(ctx: &GenerationContext, transition: &Transition<'_>) -> Tokens {
-    let outcome = &ctx.idents.outcome_enum;
-    let source = transition.source();
+    let outcome = &ctx.idents.transition_outcome_enum;
     let action = transition.action().map(|action| {
-        let data = DataArg::owned_data_of(&source.chain());
+        let data = calls::data_of(&transition.source().chain());
         let call = calls::call(ctx, action, &data, true);
         quote::quote! { #call; }
     });
-    let state = tree::rebuild_active(ctx, &source);
     quote::quote! {
         #action
-        #outcome::Unchanged(#state)
+        #outcome::Internal
     }
 }
 
@@ -140,11 +150,12 @@ fn external_body(
     ctx: &GenerationContext,
     transition: &Transition<'_>,
     plan: &TransitionPlan<'_>,
-    reach: Reach,
 ) -> Tokens {
-    let outcome = &ctx.idents.outcome_enum;
+    let outcome = &ctx.idents.transition_outcome_enum;
+    let region = &ctx.idents.region_enum;
+    let awaited = ctx.asyncness.awaited();
     let action = transition.action().map(|action| {
-        let data = DataArg::owned_data_of(&plan.source.chain());
+        let data = calls::data_of(&plan.source.chain());
         let call = calls::call(ctx, action, &data, transition.event().is_some());
         match plan.entered_target {
             Some(target) => {
@@ -154,149 +165,115 @@ fn external_body(
             None => quote::quote! { #call; },
         }
     });
-    let exit = exit(ctx, plan, reach);
     if plan.is_final {
         return quote::quote! {
             #action
-            #exit
+            state.exit(actions) #awaited;
+            self.state = #region::Final;
             #outcome::Ended
         };
     }
-    let (enter, state) = enter(ctx, plan, transition.action().is_some());
+    let subtree = subtree(ctx, plan, transition.action().is_some());
+    let (rebind, step) = match plan.keep {
+        // the whole active state is exited and replaced
+        None => (
+            quote::quote! {},
+            Step {
+                exit: quote::quote! { state.exit(actions) #awaited; },
+                commit: quote::quote! { *state = #subtree; },
+                enter: quote::quote! { state.enter(actions) #awaited; },
+            },
+        ),
+        // only the substates of the kept state are, reached again from the state in place
+        Some(keep) => {
+            let pattern = tree::bind_pattern(ctx, &keep, Reach::Active);
+            let sub = keep.sub_var();
+            let kept = calls::data_of(&keep.chain());
+            let args: Vec<_> = calls::mut_args(&kept).collect();
+            let on_substates = |step: Tokens| {
+                if keep.has_optional_substate() {
+                    quote::quote! {
+                        if let Some(substates) = #sub.as_mut() {
+                            substates.#step(actions, #(#args),*) #awaited;
+                        }
+                    }
+                } else {
+                    quote::quote! { #sub.#step(actions, #(#args),*) #awaited; }
+                }
+            };
+            (
+                quote::quote! { let #pattern = &mut *state else { unreachable!() }; },
+                Step {
+                    exit: on_substates(quote::quote! { exit }),
+                    commit: quote::quote! { *#sub = #subtree; },
+                    enter: on_substates(quote::quote! { enter }),
+                },
+            )
+        }
+    };
+    let Step {
+        exit,
+        commit,
+        enter,
+    } = step;
     quote::quote! {
         #action
+        #rebind
         #exit
+        #commit
+        owe_completion(events);
         #enter
-        #outcome::Changed(#state)
+        #outcome::Changed
     }
 }
 
-/// Exits the states left by the transition, through the `exit` of the outermost one's states
-/// enum, which exits its substates first.
-fn exit(ctx: &GenerationContext, plan: &TransitionPlan<'_>, reach: Reach) -> Tokens {
-    let source = &plan.source;
-    let kept = plan.keep.map(|k| k.chain()).unwrap_or_default();
-    let kept_args = DataArg::owned_data_of(&kept);
-    let args = calls::mut_args(&kept_args);
-    if plan.exits.is_empty() {
-        // the source is kept, only its substates are left
-        if reach == Reach::Innermost || !source.is_composite() {
-            return quote::quote! {};
-        }
-        let sub = source.sub_var();
-        return if source.has_optional_substate() {
-            quote::quote! {
-                if let Some(substates) = #sub {
-                    substates.exit(actions, #(#args),*);
-                }
-            }
-        } else {
-            quote::quote! { #sub.exit(actions, #(#args),*); }
-        };
-    }
-    let fields = tree::bound_fields(source, reach);
-    let left = tree::nest_below(
-        ctx,
-        plan.keep.as_ref(),
-        source,
-        fields,
-        tree::data_var_tokens,
-    );
-    quote::quote! { #left.exit(actions, #(#args),*); }
+/// The statements exiting, replacing and entering the exited part of the active state.
+struct Step {
+    exit: Tokens,
+    commit: Tokens,
+    enter: Tokens,
 }
 
-/// Creates the data of the states entered on the way to the target and runs their entry actions,
-/// then enters the target, which enters its initial substates. Returns the statements and the
-/// new state.
-fn enter(ctx: &GenerationContext, plan: &TransitionPlan<'_>, has_action: bool) -> (Tokens, Tokens) {
-    let kept = plan.keep.map(|k| k.chain()).unwrap_or_default();
-    let mut args = DataArg::owned_data_of(&kept);
-    let mut statements = Vec::new();
-
+/// The part of the active state replacing the exited one: the states entered on the way to the
+/// target with `Default` data, then the target built by `new` (with the data created by the
+/// action, else `Default`), which builds its initial substates. If the target is kept, its initial
+/// substates.
+fn subtree(ctx: &GenerationContext, plan: &TransitionPlan<'_>, has_action: bool) -> Tokens {
     let Some((target, intermediates)) = plan.path.split_last() else {
-        // the target is kept: restart its substates
         let keep = plan.keep.expect("a kept target");
-        let substate = match keep.initial_substate() {
-            Some(initial) => {
-                let substates_enum = keep.substates_enum_ident();
-                let variant = initial.variant_ident();
-                let initial_struct = initial.struct_ident();
-                let enter_args = calls::mut_args(&args);
-                let entered = quote::quote! {
-                    #substates_enum::#variant(#initial_struct::enter(actions, #(#enter_args,)* Default::default()))
-                };
-                tree::wrap_substates(&keep, entered)
-            }
+        return match keep.initial_substate() {
+            Some(initial) => tree::wrap_substates(
+                &keep,
+                tree::built(ctx, &initial, quote::quote! { Default::default() }),
+            ),
             None => quote::quote! { None },
         };
-        statements.push(quote::quote! { let entered = #substate; });
-        let data = keep.data_var();
-        let state = tree::nest(
-            ctx,
-            &keep,
-            quote::quote! { data: #data, substate: entered },
-            tree::data_var_tokens,
-        );
-        return (quote::quote! { #(#statements)* }, state);
     };
-
-    for state in intermediates {
-        let var = state.new_data_var();
-        statements.push(quote::quote! { let mut #var = Default::default(); });
-        args.push(DataArg::owned(var));
-        if let Some(action) = state.enter_action() {
-            let call = calls::call(ctx, action, &args, false);
-            statements.push(quote::quote! { #call; });
-        }
-    }
     let data = if plan.creates(target, has_action) {
         let var = target.new_data_var();
         quote::quote! { #var }
     } else {
         quote::quote! { Default::default() }
     };
-    let target_struct = target.struct_ident();
-    let enter_args = calls::mut_args(&args);
-    statements.push(quote::quote! {
-        let entered = #target_struct::enter(actions, #(#enter_args,)* #data);
-    });
-
-    // wrap the entered target into its variant, the intermediates, then the kept states
-    let path = tree::enum_path(ctx, target);
-    let variant = target.variant_ident();
-    let mut value = quote::quote! { #path::#variant(entered) };
+    let mut value = tree::built(ctx, target, data);
     for state in intermediates.iter().rev() {
-        let data = state.new_data_var();
         let substate = tree::wrap_substates(state, value);
         value = tree::in_variant(
             ctx,
             state,
-            quote::quote! { data: #data, substate: #substate },
+            quote::quote! { data: Default::default(), substate: #substate },
         );
     }
-    let state = match plan.keep {
+    match plan.keep {
+        Some(keep) => tree::wrap_substates(&keep, value),
         None => value,
-        Some(keep) => {
-            let data = keep.data_var();
-            let substate = tree::wrap_substates(&keep, value);
-            tree::nest(
-                ctx,
-                &keep,
-                quote::quote! { data: #data, substate: #substate },
-                tree::data_var_tokens,
-            )
-        }
-    };
-    (quote::quote! { #(#statements)* }, state)
+    }
 }
 
 fn generate_defer_event(ctx: &GenerationContext) -> Tokens {
-    if !ctx.deferred.enabled {
-        return quote::quote! {};
-    }
     let states_enum = &ctx.idents.states_enum;
     let event_enum = &ctx.idents.event_enum;
-    let arms = ctx
+    let patterns: Vec<_> = ctx
         .fsm
         .states()
         .filter(State::can_be_innermost)
@@ -312,14 +289,17 @@ fn generate_defer_event(ctx: &GenerationContext) -> Tokens {
                 return None;
             }
             let pattern = tree::innermost_wildcard_pattern(ctx, &state);
-            Some(quote::quote! { (#pattern, #(#events)|*) => true, })
-        });
+            Some(quote::quote! { (#pattern, #(#events)|*) })
+        })
+        .collect();
+    let body = if patterns.is_empty() {
+        quote::quote! { false }
+    } else {
+        quote::quote! { matches!((state, event), #(#patterns)|*) }
+    };
     quote::quote! {
         fn defer_event(state: &#states_enum<A>, event: &#event_enum<A>) -> bool {
-            match (state, event) {
-                #(#arms)*
-                _ => false,
-            }
+            #body
         }
     }
 }
