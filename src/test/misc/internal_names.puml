@@ -5,5 +5,7 @@
 StateA --> StateB : TriggerEvent
 StateA --> StateB : ChangeState
 StateA --> StateB : Start
+' The internal completion event of direct transitions
+StateA --> StateB : Completion
 
 @enduml

@@ -28,6 +28,13 @@ fn build_internal_names_fsm() -> Result<UmlFsm> {
         action: None,
         guard: None,
     });
+    builder.add_transition(TransitionParameters::Event {
+        source: "StateA",
+        target: "StateB",
+        event: Event("Completion".into()),
+        action: None,
+        guard: None,
+    });
     builder.build()
 }
 
