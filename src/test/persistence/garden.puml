@@ -1,0 +1,15 @@
+@startuml Plant
+
+[*] --> Seed
+Seed --> Growing : Water [IsEnough] / Germinate
+
+state Growing {
+  [*] --> Sprouting
+  Sprouting --> Flowering : Sun
+  Flowering : Sun / Bloom
+}
+
+Growing --> Wilting : Drought
+Wilting --> Growing : Water
+
+@enduml
