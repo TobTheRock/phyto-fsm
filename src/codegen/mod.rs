@@ -19,6 +19,7 @@ pub struct Options<'a> {
     pub async_actions: bool,
     /// The visibility of the generated module, as `pub(crate)` or empty for private
     pub vis: GeneratedCode,
+    pub serde: bool,
 }
 
 pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCode> {
@@ -31,6 +32,7 @@ pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCo
         methods,
         log_level: options.log_level,
         asyncness: Asyncness(options.async_actions),
+        serde: options.serde,
     };
 
     let event_params_trait = generators::generate_event_params_trait(&ctx);
@@ -67,6 +69,8 @@ pub struct GenerationContext<'a> {
     pub methods: Vec<signatures::Method<'a>>,
     pub log_level: Option<log::Level>,
     pub asyncness: Asyncness,
+    /// Whether the states derive `serde::Serialize` and `serde::Deserialize`
+    pub serde: bool,
 }
 
 /// Whether actions, and so everything calling them, are `async`.
