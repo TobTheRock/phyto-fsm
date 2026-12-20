@@ -163,12 +163,13 @@ mod tests {
     }
 
     #[test]
-    fn all_generators_async_actions() {
+    fn all_generators_async_actions_and_serde() {
         let options = Options {
             log_level: Some(log::Level::Info),
             async_actions: true,
+            serde: true,
             ..Default::default()
         };
-        test_all_generators_with_options(&options, "async_options");
+        test_all_generators_with_options(&options, "async_serde_options");
     }
 }

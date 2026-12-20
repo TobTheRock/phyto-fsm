@@ -46,7 +46,9 @@ pub fn generate_states_enums(ctx: &GenerationContext) -> proc_macro2::TokenStrea
     let states_enum = &ctx.idents.states_enum;
     let state_id_enum = &ctx.idents.state_id_enum;
 
-    let top_variants = top_level(ctx).into_iter().map(|s| variant(&s));
+    let top_level = top_level(ctx);
+    let top_variants = top_level.iter().map(variant);
+    let top_serde = serde_derive(ctx, top_level.iter().map(struct_type));
     let substates_enums = ctx
         .fsm
         .states()
@@ -55,8 +57,10 @@ pub fn generate_states_enums(ctx: &GenerationContext) -> proc_macro2::TokenStrea
             let ident = composite.substates_enum_ident();
             let doc = format!("Substates of `{}`", composite.key());
             let variants = composite.substates().map(|s| variant(&s));
+            let serde = serde_derive(ctx, composite.substates().map(|s| struct_type(&s)));
             quote::quote! {
                 #[doc = #doc]
+                #serde
                 pub enum #ident<D: #data_trait> {
                     #(#variants)*
                 }
@@ -77,6 +81,7 @@ pub fn generate_states_enums(ctx: &GenerationContext) -> proc_macro2::TokenStrea
 
     quote::quote! {
         #[doc = "The active states with their data. Composite states hold the enum of their substates."]
+        #top_serde
         pub enum #states_enum<D: #data_trait> {
             #(#top_variants)*
         }
@@ -108,21 +113,55 @@ fn variant(state: &State<'_>) -> proc_macro2::TokenStream {
     quote::quote! { #ident(#state_struct<D>), }
 }
 
+fn struct_type(state: &State<'_>) -> proc_macro2::TokenStream {
+    let ident = state.struct_ident();
+    quote::quote! { #ident<D> }
+}
+
+/// With the `serde` option: derives `Serialize` and `Deserialize`, bounded by the types of the
+/// fields, so only the data types need to be serializable, not `D` itself (the actions).
+fn serde_derive(
+    ctx: &GenerationContext,
+    field_types: impl Iterator<Item = proc_macro2::TokenStream>,
+) -> proc_macro2::TokenStream {
+    if !ctx.serde {
+        return quote::quote! {};
+    }
+    let field_types: Vec<_> = field_types.map(|t| t.to_string()).collect();
+    let bound = |trait_path: &str| {
+        field_types
+            .iter()
+            .map(|t| format!("{t}: {trait_path}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let serialize = bound("::serde::Serialize");
+    let deserialize = bound("::serde::Deserialize<'de>");
+    quote::quote! {
+        #[derive(::serde::Serialize, ::serde::Deserialize)]
+        #[serde(bound(serialize = #serialize, deserialize = #deserialize))]
+    }
+}
+
 fn state_struct(ctx: &GenerationContext, state: &State<'_>) -> proc_macro2::TokenStream {
     let data_trait = &ctx.idents.data_trait;
     let ident = state.struct_ident();
     let data_type = state.data_type_ident();
     let doc = format!("`{}` with its data", state.key());
+    let mut field_types = vec![quote::quote! { D::#data_type }];
     let substate = state.is_composite().then(|| {
         let substates = state.substates_enum_ident();
+        field_types.push(quote::quote! { #substates<D> });
         if state.has_optional_substate() {
             quote::quote! { pub substate: Option<#substates<D>>, }
         } else {
             quote::quote! { pub substate: #substates<D>, }
         }
     });
+    let serde = serde_derive(ctx, field_types.into_iter());
     quote::quote! {
         #[doc = #doc]
+        #serde
         #[allow(dead_code)] // the data may never be read, e.g. without exit action
         pub struct #ident<D: #data_trait> {
             pub data: D::#data_type,
