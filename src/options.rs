@@ -9,6 +9,7 @@ pub struct Options {
     pub naming_path: Option<String>,
     pub log_level: Option<log::Level>,
     pub async_actions: bool,
+    pub serde: bool,
 }
 
 impl Options {
@@ -19,6 +20,7 @@ impl Options {
             naming_path: None,
             log_level: None,
             async_actions: false,
+            serde: false,
         })
     }
 
@@ -31,6 +33,7 @@ impl Options {
         let mut naming_path = None;
         let mut log_level = None;
         let mut async_actions = None;
+        let mut serde = None;
 
         for pair in parsed_pairs {
             let (key, was_set) = match pair {
@@ -43,6 +46,7 @@ impl Options {
                 OptionKeyValue::AsyncActions(value) => {
                     ("async_actions", async_actions.replace(value).is_some())
                 }
+                OptionKeyValue::Serde(value) => ("serde", serde.replace(value).is_some()),
             };
             if was_set {
                 return Err(syn::Error::new(
@@ -60,6 +64,7 @@ impl Options {
             naming_path,
             log_level,
             async_actions: async_actions.unwrap_or_default(),
+            serde: serde.unwrap_or_default(),
         })
     }
 }
@@ -96,6 +101,7 @@ enum OptionKeyValue {
     LogLevel(log::Level),
     Naming(String),
     AsyncActions(bool),
+    Serde(bool),
 }
 
 impl Parse for OptionKeyValue {
@@ -131,10 +137,11 @@ impl Parse for OptionKeyValue {
             "async_actions" => Ok(OptionKeyValue::AsyncActions(
                 input.parse::<syn::LitBool>()?.value,
             )),
+            "serde" => Ok(OptionKeyValue::Serde(input.parse::<syn::LitBool>()?.value)),
             _ => Err(syn::Error::new(
                 key.span(),
-                "Unknown option key. Expected 'file_path', 'sub_fsms', 'log_level', 'naming' or \
-                 'async_actions'",
+                "Unknown option key. Expected 'file_path', 'sub_fsms', 'log_level', 'naming', \
+                 'async_actions' or 'serde'",
             )),
         }
     }
@@ -267,6 +274,15 @@ mod test {
         )));
         let not_a_bool = quote::quote!(file_path = "fsm.puml", async_actions = "true");
         assert!(Options::parse.parse2(not_a_bool).is_err());
+    }
+
+    #[test]
+    fn parse_serde() {
+        let parse = |tokens| Options::parse.parse2(tokens).unwrap().serde;
+        assert!(!parse(quote::quote!(file_path = "fsm.puml")));
+        assert!(parse(quote::quote!(file_path = "fsm.puml", serde = true)));
+        let duplicate = quote::quote!(file_path = "fsm.puml", serde = true, serde = false);
+        assert!(Options::parse.parse2(duplicate).is_err());
     }
 
     #[test]
