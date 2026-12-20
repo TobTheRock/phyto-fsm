@@ -60,160 +60,71 @@ This way the design of the FSM is easy to grasp first hand and documentation and
 
 ## Example
 
-### 1. Create a PlantUML state diagram
+A plant that germinates once it gets enough water. Draw the diagram:
 
 ```puml
-@startuml PlantFsm
+@startuml Plant
 
-state Winter {
-  Winter: entry / WinterIsComing
-
-  state Freezing
-  state Mild
-
-  [*] --> Freezing
-  Freezing -> Mild: TemperatureRises
-  Mild -> Freezing: TemperatureDrops
-}
-
-state Spring {
-  state Chilly
-  state Warm
-  [*] --> Chilly
-  Chilly -> Warm: TemperatureRises
-  Warm -> Chilly: TemperatureDrops
-}
-
-state Summer {
-  state Balmy
-  state Scorching: entry / StartHeatWave
-  state Scorching: exit / EndHeatWave
-  state Scorching: TemperatureRises / SpontaneousCombustion
-
-  [*] --> Balmy
-  Balmy -> Scorching: TemperatureRises
-  Scorching -> Balmy: TemperatureDrops
-}
-
-[*] --> Winter
-Winter --> Spring : TimeAdvances [EnoughTimePassed]
-Spring --> Summer : TimeAdvances [EnoughTimePassed] / StartBlooming
-Summer --> Autumn : TimeAdvances [EnoughTimePassed] / RipenFruit
-Autumn --> Winter : TimeAdvances [EnoughTimePassed] / DropPetals
+[*] --> Seed
+Seed --> Growing : Water [IsEnough] / Germinate
+Growing : entry / Sprout
+Growing --> Wilting : Drought
+Wilting --> Growing : Water
 
 @enduml
 ```
 
-### 2. Generate the state machine
+Generate the state machine and implement the actions it asks for:
 
 ```rust,ignore
 use phyto_fsm::generate_fsm;
 
-// Generate FSM from PlantUML file
-generate_fsm!(
-    file_path = "path/to/your/diagram.puml",
-    log_level = "debug"  // Optional: enables transition logging
-);
-```
+generate_fsm!(file_path = "test/readme_tmp/plant.puml");
 
-### 3. Implement your actions
-
-```rust,ignore
-use plant_fsm::{IPlantFsmActions, IPlantFsmData, IPlantFsmEventParams, NoEventData};
-
-type Time = std::time::SystemTime;
+use plant::{IPlantActions, IPlantData, IPlantEventParams, PlantEventOutcome, PlantState};
 
 #[derive(Default)]
-struct PlantActions {
-    heat_waves: u32, // shared context
+struct Gardener {
+    sprouts: u32, // shared context, readable via plant::context
 }
 
-impl IPlantFsmEventParams for PlantActions {
-    // the other events carry `NoEventData`
-    plant_fsm::event_params! { type TimeAdvancesParams = Time; }
+impl IPlantEventParams for Gardener {
+    plant::event_params! { type WaterParams = u32; } // millilitres, Drought carries no data
 }
 
-impl IPlantFsmData for PlantActions {
-    // the other states have no data: `()`
-    plant_fsm::data_types! {
-        type Context = u32;
-        type SummerData = Time; // when the summer started
-        type SummerScorchingData = u32; // combustions during this heat wave
-    }
+impl IPlantData for Gardener {
+    plant::data_types! { type Context = u32; } // no state has data
 }
 
-impl AsRef<u32> for PlantActions {
+impl AsRef<u32> for Gardener {
     fn as_ref(&self) -> &u32 {
-        &self.heat_waves
+        &self.sprouts
     }
 }
 
-impl IPlantFsmActions for PlantActions {
-    // Transition actions get the source state's data and return the target state's data
-    fn start_blooming(&mut self, _spring: &mut (), time: Time) -> Time {
-        println!("Started blooming at {:?}", time);
-        time
+impl IPlantActions for Gardener {
+    fn is_enough(&self, _seed: &(), ml: &u32) -> bool {
+        *ml >= 100
     }
-
-    fn ripen_fruit(&mut self, summer_start: &mut Time, _: Time) {
-        println!("Fruit is ripening, summer started at {:?}", summer_start);
+    fn germinate(&mut self, _seed: &mut (), ml: u32) {
+        println!("germinating with {ml} ml");
     }
-
-    fn drop_petals(&mut self, _autumn: &mut (), _: Time) {
-        println!("Dropping petals");
-    }
-
-    // Internal transition action (no exit/enter triggered)
-    fn spontaneous_combustion(&mut self, _summer: &mut Time, combustions: &mut u32, _: NoEventData) {
-        *combustions += 1;
-        println!("Too hot! Spontaneous combustion #{combustions}!");
-    }
-
-    // Enter actions
-    fn winter_is_coming(&mut self, _winter: &mut ()) {
-        println!("Brace yourselves, winter is coming!");
-    }
-
-    fn start_heat_wave(&mut self, _summer: &mut Time, _combustions: &mut u32) {
-        self.heat_waves += 1;
-        println!("Heat wave starting!");
-    }
-
-    // Exit actions
-    fn end_heat_wave(&mut self, _summer: &mut Time, combustions: &mut u32) {
-        println!("Heat wave ending after {combustions} combustions, cooling down...");
-    }
-
-    // Guards: shared by all seasons, so they get no state data
-    fn enough_time_passed(&self, _: &Time) -> bool {
-        true // your logic here
+    fn sprout(&mut self, _growing: &mut ()) {
+        self.sprouts += 1;
     }
 }
-```
 
-### 4. Use your state machine
-
-```rust,ignore
 fn main() {
-    let actions = PlantActions::default();
-    // Creating the FSM triggers winter_is_coming() enter action, Winter's data is `()`
-    let mut fsm = plant_fsm::start_default(actions);
+    let mut fsm = plant::start_default(Gardener::default());
 
-    // Transition within Winter: Freezing -> Mild
-    fsm.temperature_rises(());
+    assert_eq!(fsm.water(50), PlantEventOutcome::Discarded); // the guard says no
+    assert_eq!(fsm.water(200), PlantEventOutcome::Handled); // germinates, then sprouts
+    assert_eq!(plant::state_of(&fsm).map(|s| s.id()), Some(PlantState::Growing));
 
-    // Transition to next season: Winter -> Spring (enters Spring::Chilly)
-    fsm.time_advances(std::time::SystemTime::now());
-
-    // Transition to Summer, then enter Scorching (triggers start_heat_wave)
-    fsm.time_advances(std::time::SystemTime::now());
-    fsm.temperature_rises(());
-
-    // Leave Scorching (triggers end_heat_wave), go to Balmy
-    fsm.temperature_drops(());
-
-    // Read state and shared context from outside
-    assert_eq!(plant_fsm::state_of(&fsm).map(|s| s.id()), Some(plant_fsm::PlantFsmState::SummerBalmy));
-    assert_eq!(plant_fsm::context(&fsm), &1);
+    fsm.drought(());
+    fsm.water(10); // Wilting -> Growing needs no guard, sprouts again
+    assert_eq!(plant::context(&fsm), &2);
 }
 ```
+
+More complete programs are in [examples](https://github.com/TobTheRock/phytofsm/tree/main/examples).
