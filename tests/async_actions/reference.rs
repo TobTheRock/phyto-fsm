@@ -92,31 +92,65 @@ impl std::fmt::Display for DoorState {
 
 // ======================= States =======================
 
+// With `serde = true` every state struct and states enum derives `Serialize` and `Deserialize`,
+// bounded by the types of its fields: `D` itself (the actions) needn't be serializable, only the
+// data types.
+
 /// The active top level state, with its data
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(bound(
+    serialize = "Closed<D>: serde::Serialize, Open<D>: serde::Serialize",
+    deserialize = "Closed<D>: serde::Deserialize<'de>, Open<D>: serde::Deserialize<'de>"
+))]
 pub enum DoorStates<D: IDoorData> {
     Closed(Closed<D>),
     Open(Open<D>),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(bound(
+    serialize = "D::ClosedData: serde::Serialize",
+    deserialize = "D::ClosedData: serde::Deserialize<'de>"
+))]
 pub struct Closed<D: IDoorData> {
     pub data: D::ClosedData,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(bound(
+    serialize = "D::OpenData: serde::Serialize, OpenStates<D>: serde::Serialize",
+    deserialize = "D::OpenData: serde::Deserialize<'de>, OpenStates<D>: serde::Deserialize<'de>"
+))]
 pub struct Open<D: IDoorData> {
     pub data: D::OpenData,
     pub substate: OpenStates<D>,
 }
 
 /// The active substate of `Open`, with its data
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(bound(
+    serialize = "OpenSwinging<D>: serde::Serialize, OpenResting<D>: serde::Serialize",
+    deserialize = "OpenSwinging<D>: serde::Deserialize<'de>, OpenResting<D>: serde::Deserialize<'de>"
+))]
 pub enum OpenStates<D: IDoorData> {
     Swinging(OpenSwinging<D>),
     Resting(OpenResting<D>),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(bound(
+    serialize = "D::OpenSwingingData: serde::Serialize",
+    deserialize = "D::OpenSwingingData: serde::Deserialize<'de>"
+))]
 pub struct OpenSwinging<D: IDoorData> {
     pub data: D::OpenSwingingData,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(bound(
+    serialize = "D::OpenRestingData: serde::Serialize",
+    deserialize = "D::OpenRestingData: serde::Deserialize<'de>"
+))]
 pub struct OpenResting<D: IDoorData> {
     pub data: D::OpenRestingData,
 }
@@ -244,6 +278,16 @@ pub async fn start<A: IDoorActions>(actions: A, closed_data: A::ClosedData) -> D
 /// Starts the machine in `Closed` with default data. This may already trigger actions.
 pub async fn start_default<A: IDoorActions>(actions: A) -> Door<A> {
     start(actions, Default::default()).await
+}
+
+/// Resumes the machine in the given states with their data, e.g. restored from a database. No
+/// action runs, so it isn't `async`.
+pub fn resume<A: IDoorActions>(actions: A, state: DoorStates<A>) -> Door<A> {
+    Door(DoorInner {
+        actions,
+        state: DoorRegion::Active(state),
+        events: std::collections::VecDeque::new(),
+    })
 }
 
 /// Returns the active states with their data. If the FSM has ended None is returned.
@@ -733,6 +777,22 @@ mod test {
         block_on(fsm.push(()));
 
         assert_eq!(id(&fsm), DoorState::OpenResting);
+    }
+
+    #[test]
+    fn states_survive_a_json_round_trip() {
+        let mut fsm = started(true, false);
+        block_on(fsm.push(()));
+
+        let json = serde_json::to_string(state_of(&fsm).unwrap()).unwrap();
+        let restored: DoorStates<Recorder> = serde_json::from_str(&json).unwrap();
+        let fsm = resume(Recorder::default(), restored);
+
+        assert_eq!(id(&fsm), DoorState::OpenSwinging);
+        assert!(matches!(
+            state_of(&fsm),
+            Some(DoorStates::Open(Open { data: 1, .. }))
+        ));
     }
 
     #[test]
