@@ -27,7 +27,7 @@ The following is generated:
 | **State Struct** | `{QualifiedState}` | A state's `data` and, for composites, its active `substate` |
 | **Module** | `{diagram_name}` | Generated module name (snake_case) |
 
-The module also contains the free functions `start`, `start_default`, `state_of` and `context`, and the
+The module also contains the free functions `start`, `start_default`, `resume`, `state_of` and `context`, and the
 macros `data_types!` and `event_params!` (see [State Data](state-data.md)).
 
 ## Events and Actions

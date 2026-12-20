@@ -68,5 +68,9 @@ client::context(&fsm)       // &Stats
 substate), e.g.
 `ClientStates::Reconnecting(Reconnecting { data, substate: ReconnectingStates::Backoff(backoff) })`.
 
+**Resuming:** `client::resume(actions, states)` continues a machine in states you built yourself, e.g. restored
+from a database after a restart. No action runs: the states count as entered and their direct transitions as
+already tried. Deferred events are not part of the states, so save the states when none are pending.
+
 See the [state_data example](https://github.com/TobTheRock/phytofsm/blob/main/examples/state_data.rs) for a
 complete reconnecting client.
