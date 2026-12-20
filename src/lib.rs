@@ -77,6 +77,7 @@ fn generate_fsm_inner(input: TokenStream) -> error::Result<TokenStream> {
         naming,
         log_level: options.log_level,
         async_actions: options.async_actions,
+        serde: options.serde,
     };
 
     let fsm_code = codegen::generate(parsed_fsm, codegen_options)?;

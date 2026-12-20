@@ -17,6 +17,7 @@ pub struct Options<'a> {
     pub log_level: Option<log::Level>,
     pub naming: naming::NamingTemplate<'a>,
     pub async_actions: bool,
+    pub serde: bool,
 }
 
 pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCode> {
@@ -29,6 +30,7 @@ pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCo
         methods,
         log_level: options.log_level,
         asyncness: Asyncness(options.async_actions),
+        serde: options.serde,
     };
 
     let event_params_trait = generators::generate_event_params_trait(&ctx);
@@ -64,6 +66,8 @@ pub struct GenerationContext<'a> {
     pub methods: Vec<signatures::Method<'a>>,
     pub log_level: Option<log::Level>,
     pub asyncness: Asyncness,
+    /// Whether the states derive `serde::Serialize` and `serde::Deserialize`
+    pub serde: bool,
 }
 
 /// Whether actions, and so everything calling them, are `async`.
@@ -159,12 +163,13 @@ mod tests {
     }
 
     #[test]
-    fn all_generators_async_actions() {
+    fn all_generators_async_actions_and_serde() {
         let options = Options {
             log_level: Some(log::Level::Info),
             async_actions: true,
+            serde: true,
             ..Default::default()
         };
-        test_all_generators_with_options(&options, "async_options");
+        test_all_generators_with_options(&options, "async_serde_options");
     }
 }

@@ -72,6 +72,15 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
             start(actions, Default::default()) #awaited
         }
 
+        #[doc = "Resumes the machine in the given states with their data, e.g. restored from a database. No action runs: the states count as entered and their direct transitions as already tried."]
+        pub fn resume<A: #action>(actions: A, state: #states_enum<A>) -> #fsm<A> {
+            #fsm(#fsm_inner {
+                actions,
+                state: #region::Active(state),
+                events: std::collections::VecDeque::new(),
+            })
+        }
+
         // Accessors are free functions rather than methods, so they can't clash with the event
         // methods of the machine.
 

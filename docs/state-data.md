@@ -68,5 +68,15 @@ client::context(&fsm)       // &Stats
 substate), e.g.
 `ClientStates::Reconnecting(Reconnecting { data, substate: ReconnectingStates::Backoff(backoff) })`.
 
+**Resuming:** `client::resume(actions, states)` continues a machine in states you built yourself, e.g. restored
+from a database after a restart. No action runs: the states count as entered and their direct transitions as
+already tried. Deferred events are not part of the states, so save the states when none are pending.
+
+**Saving:** with `serde = true` the states enum, the substates enums and the state structs derive `Serialize` and
+`Deserialize` (add `serde` with the `derive` feature to your dependencies). Only the data types need to be
+serializable, not the actions. The [persistent_garden example](https://github.com/TobTheRock/phytofsm/blob/main/examples/persistent_garden.rs)
+keeps plants in a table and handles every event with load, `resume`, handle and save, e.g. for a service that
+restarts or state shared between services.
+
 See the [state_data example](https://github.com/TobTheRock/phytofsm/blob/main/examples/state_data.rs) for a
 complete reconnecting client.

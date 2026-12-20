@@ -685,6 +685,16 @@ where
     start(actions, Default::default())
 }
 
+/// Resumes the machine in the given states with their data, e.g. restored from a database. No
+/// action runs: the states count as entered and their direct transitions as already tried.
+pub fn resume<A: IPlantFsmActions>(actions: A, state: PlantFsmStates<A>) -> PlantFsm<A> {
+    PlantFsm(PlantFsmInner {
+        actions,
+        state: PlantFsmRegion::Active(state),
+        events: std::collections::VecDeque::new(),
+    })
+}
+
 // Accessors are free functions rather than methods, so they can't clash with the event methods
 // of `PlantFsm` (e.g. an event called `State`).
 
@@ -1311,6 +1321,38 @@ mod test {
         // To/Out Scorching
         fsm.temperature_rises(());
         fsm.temperature_drops(());
+    }
+
+    #[test]
+    fn resume_runs_no_action_and_continues_with_the_data() {
+        let mut actions = setup();
+        // Not entered again, and no direct transition tried
+        actions.expect_start_heat_wave().never();
+        actions.expect_has_very_cold_weather().never();
+        actions
+            .expect_end_heat_wave()
+            .withf(|summer, scorching| *summer == 3 && *scorching == 4)
+            .returning(|_, _| ())
+            .times(1);
+
+        let state = PlantFsmStates::Summer(Summer {
+            data: 3,
+            substate: SummerStates::Scorching(SummerScorching { data: 4 }),
+        });
+        let mut fsm = super::resume(actions, state);
+        assert_eq!(
+            super::state_of(&fsm).map(PlantFsmStates::id),
+            Some(PlantFsmState::SummerScorching)
+        );
+
+        fsm.temperature_drops(());
+        assert!(matches!(
+            super::state_of(&fsm),
+            Some(PlantFsmStates::Summer(Summer {
+                data: 3,
+                substate: SummerStates::Balmy(SummerBalmy { data: 0 })
+            }))
+        ));
     }
 
     #[test]
