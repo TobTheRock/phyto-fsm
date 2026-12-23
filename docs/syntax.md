@@ -126,7 +126,7 @@ state Working {
 Working --> Done
 ```
 
-- **Top-level `--> [*]`**: the FSM reaches its final state. `state_of(&fsm)` returns `None` and further events are `Discarded`. The exit may be event-triggered (`--> [*] : Ev`) or event-less.
+- **Top-level `--> [*]`**: the FSM reaches its final state. `state_of(&fsm)` returns `None` and further events are `Discarded`. Only such a diagram has `state_of` return an `Option`, the others return the active states directly. The exit may be event-triggered (`--> [*] : Ev`) or event-less.
 - **Substate `--> [*]`**: signals region completion. Instead of terminating, it fires the parent composite's **completion transition** (an unlabeled `Parent --> Target`), tearing down the region and handing off to `Target`.
 
 A composite can offer **guarded completion** targets — the substate exit fans out over every completion branch, and the first matching guard wins. A single unguarded branch acts as the default (`else`): it is tried after all guarded branches, whatever the declaration order:

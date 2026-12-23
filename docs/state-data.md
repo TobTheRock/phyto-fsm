@@ -58,10 +58,13 @@ all of them (e.g. a guard shared by several top level states gets none).
 methods):
 
 ```rust,ignore
-client::state_of(&fsm)                  // Option<&ClientStates<_>>, the active states with their data
-client::state_of(&fsm).map(|s| s.id())  // Option<ClientState>, the id of the innermost active state
-client::context(&fsm)       // &Stats
+client::state_of(&fsm)        // &ClientStates<_>, the active states with their data
+client::state_of(&fsm).id()   // ClientState, the id of the innermost active state
+client::context(&fsm)         // &Stats
 ```
+
+`state_of` returns an `Option` only if the diagram has a top-level final state (`--> [*]`): `None` once the
+machine has ended.
 
 `ClientStates` lists the top level states. Each variant holds the state's struct, named like the state's id: its
 `data` and, for a composite, its active `substate` (the enum of its substates, `Option` of it if it has no initial
