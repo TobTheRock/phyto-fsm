@@ -126,6 +126,47 @@ mod tests {
         }
     }
 
+    /// The idents of the calls that panic: the generated code reaches none of them
+    const PANICKING: [&str; 4] = ["unreachable", "panic", "unwrap", "expect"];
+
+    /// The panicking idents `code` holds, also inside its groups
+    fn panicking_idents(code: proc_macro2::TokenStream) -> Vec<String> {
+        code.into_iter()
+            .flat_map(|token| match token {
+                proc_macro2::TokenTree::Group(group) => panicking_idents(group.stream()),
+                proc_macro2::TokenTree::Ident(ident)
+                    if PANICKING.contains(&&*ident.to_string()) =>
+                {
+                    vec![ident.to_string()]
+                }
+                _ => vec![],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn generated_code_has_no_panicking_calls() {
+        let options = [
+            Options::default(),
+            Options {
+                log_level: Some(log::Level::Info),
+                ..Default::default()
+            },
+            Options {
+                async_actions: true,
+                ..Default::default()
+            },
+        ];
+        for options in options {
+            for test_data in FsmTestData::all() {
+                let name = test_data.name;
+                let code = super::generate(test_data.parsed, options.clone()).unwrap();
+                let found = panicking_idents(code);
+                assert!(found.is_empty(), "{name}: {found:?}");
+            }
+        }
+    }
+
     #[test]
     fn state_named_like_the_fsm_is_rejected() {
         use crate::fsm::{TransitionParameters, UmlFsmBuilder};
