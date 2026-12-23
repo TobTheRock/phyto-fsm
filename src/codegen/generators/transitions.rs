@@ -174,10 +174,10 @@ fn external_body(
         };
     }
     let subtree = subtree(ctx, plan, transition.action().is_some());
-    let (rebind, step) = match plan.keep {
+    let (kept, step) = match plan.keep {
         // the whole active state is exited and replaced
         None => (
-            quote::quote! {},
+            None,
             Step {
                 exit: quote::quote! { state.exit(actions) #awaited; },
                 commit: quote::quote! { *state = #subtree; },
@@ -202,7 +202,7 @@ fn external_body(
                 }
             };
             (
-                quote::quote! { let #pattern = &mut *state else { unreachable!() }; },
+                Some(pattern),
                 Step {
                     exit: on_substates(quote::quote! { exit }),
                     commit: quote::quote! { *#sub = #subtree; },
@@ -216,14 +216,21 @@ fn external_body(
         commit,
         enter,
     } = step;
-    quote::quote! {
-        #action
-        #rebind
+    let changed = quote::quote! {
         #exit
         #commit
         owe_completion(events);
         #enter
         #outcome::Changed
+    };
+    match kept {
+        None => quote::quote! { #action #changed },
+        // The arm matched the kept state already, so the else never runs. It yields `Unhandled`
+        // instead of panicking: the generated code panics nowhere.
+        Some(pattern) => quote::quote! {
+            #action
+            if let #pattern = &mut *state { #changed } else { #outcome::Unhandled }
+        },
     }
 }
 
