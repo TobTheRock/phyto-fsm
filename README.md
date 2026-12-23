@@ -55,8 +55,8 @@ This way the design of the FSM is easy to grasp first hand and documentation and
   submachines, deferred events, enter/exit actions
 - [State data](https://github.com/TobTheRock/phytofsm/blob/main/docs/state-data.md): typed data per state and the shared context
 - [Async actions](https://github.com/TobTheRock/phytofsm/blob/main/docs/async.md): `async_actions = true`
-- [Generated code](https://github.com/TobTheRock/phytofsm/blob/main/docs/generated-code.md): generated types and their names, custom naming templates,
-  debugging the macro
+- [Generated code](https://github.com/TobTheRock/phytofsm/blob/main/docs/generated-code.md): generated types and their names, module visibility (`vis`),
+  custom naming templates, debugging the macro
 
 ## Example
 
