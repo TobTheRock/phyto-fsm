@@ -9,6 +9,41 @@ pub fn generate_fsm(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     }
 }
 
+/// `{state}_data_mut`: the data of `state` while it is active, also as a superstate of the
+/// active state. It changes data only, never which state is active.
+fn data_accessor(
+    ctx: &GenerationContext,
+    state: &crate::fsm::State<'_>,
+) -> proc_macro2::TokenStream {
+    let fsm = &ctx.idents.fsm;
+    let action = &ctx.idents.action_trait;
+    let region = &ctx.idents.region_enum;
+    let fn_ident = quote::format_ident!("{}_data_mut", state.function_ident());
+    let data_type = state.data_type_ident();
+    let pattern = tree::nest(ctx, state, quote::quote! { data, .. }, |_| None);
+    let doc = if state.is_composite() {
+        format!(
+            "The data of `{}`, if it is active (also while one of its substates is). Changes the data only, never which state is active.",
+            state.key()
+        )
+    } else {
+        format!(
+            "The data of `{}`, if it is active. Changes the data only, never which state is active.",
+            state.key()
+        )
+    };
+    quote::quote! {
+        #[doc = #doc]
+        #[allow(dead_code)] // a caller changes the data of some states only
+        pub fn #fn_ident<A: #action>(fsm: &mut #fsm<A>) -> Option<&mut A::#data_type> {
+            match &mut fsm.0.state {
+                #region::Active(#pattern) => Some(data),
+                _ => None,
+            }
+        }
+    }
+}
+
 /// The public machine: struct, start, accessors and event methods.
 fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let fsm = &ctx.idents.fsm;
@@ -31,6 +66,8 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         "Starts the machine in `{}` with default data. This may already trigger actions.",
         initial.key()
     );
+
+    let data_accessors = ctx.fsm.states().map(|state| data_accessor(ctx, &state));
 
     let methods = extract::events(ctx.fsm).map(|event| {
         let fn_ident = event.method_ident();
@@ -82,6 +119,8 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
                 #region::Final => None,
             }
         }
+
+        #(#data_accessors)*
 
         #[doc = "Returns the shared context, without access to the actions"]
         pub fn context<A: #action>(fsm: &#fsm<A>) -> &A::Context {

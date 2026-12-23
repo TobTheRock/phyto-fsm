@@ -54,14 +54,20 @@ superstates, outermost first — for a transition that is its source state. So a
 the states it runs in, checked at compile time. A method name used in several places gets only the data common to
 all of them (e.g. a guard shared by several top level states gets none).
 
-**Reading from outside:** accessors are free functions of the generated module (so they can't clash with event
+**From outside:** accessors are free functions of the generated module (so they can't clash with event
 methods):
 
 ```rust,ignore
 client::state_of(&fsm)                  // Option<&ClientStates<_>>, the active states with their data
 client::state_of(&fsm).map(|s| s.id())  // Option<ClientState>, the id of the innermost active state
 client::context(&fsm)       // &Stats
+client::reconnecting_data_mut(&mut fsm)          // Option<&mut Reconnecting>
+client::reconnecting_backoff_data_mut(&mut fsm)  // Option<&mut Backoff>
 ```
+
+Each state has a `{state}_data_mut` function, named after its qualified id. It returns its data while the state is
+active, a composite's also while one of its substates is, and `None` otherwise. It changes the data only, never
+which state is active, so entry and exit actions still run on every change of state.
 
 `ClientStates` lists the top level states. Each variant holds the state's struct, named like the state's id: its
 `data` and, for a composite, its active `substate` (the enum of its substates, `Option` of it if it has no initial
