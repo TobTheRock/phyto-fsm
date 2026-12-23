@@ -53,8 +53,6 @@ fn custom_naming_generates_correct_types() {
     fsm.go_to_a(());
     assert!(matches!(
         test_fsm_machine::state_of(&fsm),
-        Some(TestFsmMachineStates::StateA(test_fsm_machine::StateA {
-            data: ()
-        }))
+        TestFsmMachineStates::StateA(test_fsm_machine::StateA { data: () })
     ));
 }

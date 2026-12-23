@@ -49,20 +49,14 @@ fn start(special: bool, special_direct: bool) -> guard_order::GuardOrder<Actions
 fn guarded_event_transition_is_tried_before_the_default() {
     let mut fsm = start(true, false);
     fsm.go(());
-    assert_eq!(
-        guard_order::state_of(&fsm).map(|s| s.id()),
-        Some(GuardOrderState::StateC)
-    );
+    assert_eq!(guard_order::state_of(&fsm).id(), GuardOrderState::StateC);
 }
 
 #[test]
 fn guarded_direct_transition_is_tried_before_the_default() {
     let mut fsm = start(false, true);
     fsm.go(());
-    assert_eq!(
-        guard_order::state_of(&fsm).map(|s| s.id()),
-        Some(GuardOrderState::StateC)
-    );
+    assert_eq!(guard_order::state_of(&fsm).id(), GuardOrderState::StateC);
 }
 
 #[test]
@@ -70,8 +64,5 @@ fn defaults_are_taken_if_guards_fail() {
     let mut fsm = start(false, false);
     fsm.go(());
     // Go leads to StateB by default, its default direct transition back to StateA
-    assert_eq!(
-        guard_order::state_of(&fsm).map(|s| s.id()),
-        Some(GuardOrderState::StateA)
-    );
+    assert_eq!(guard_order::state_of(&fsm).id(), GuardOrderState::StateA);
 }
