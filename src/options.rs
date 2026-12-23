@@ -1,5 +1,5 @@
 use syn::{
-    LitStr,
+    LitStr, Visibility,
     parse::{Parse, ParseStream},
 };
 
@@ -9,6 +9,8 @@ pub struct Options {
     pub naming_path: Option<String>,
     pub log_level: Option<log::Level>,
     pub async_actions: bool,
+    /// The visibility of the generated module, private if not given
+    pub vis: Visibility,
 }
 
 impl Options {
@@ -19,6 +21,7 @@ impl Options {
             naming_path: None,
             log_level: None,
             async_actions: false,
+            vis: Visibility::Inherited,
         })
     }
 
@@ -31,6 +34,7 @@ impl Options {
         let mut naming_path = None;
         let mut log_level = None;
         let mut async_actions = None;
+        let mut vis = None;
 
         for pair in parsed_pairs {
             let (key, was_set) = match pair {
@@ -43,6 +47,7 @@ impl Options {
                 OptionKeyValue::AsyncActions(value) => {
                     ("async_actions", async_actions.replace(value).is_some())
                 }
+                OptionKeyValue::Vis(value) => ("vis", vis.replace(value).is_some()),
             };
             if was_set {
                 return Err(syn::Error::new(
@@ -60,6 +65,7 @@ impl Options {
             naming_path,
             log_level,
             async_actions: async_actions.unwrap_or_default(),
+            vis: vis.unwrap_or(Visibility::Inherited),
         })
     }
 }
@@ -96,6 +102,7 @@ enum OptionKeyValue {
     LogLevel(log::Level),
     Naming(String),
     AsyncActions(bool),
+    Vis(Visibility),
 }
 
 impl Parse for OptionKeyValue {
@@ -131,10 +138,11 @@ impl Parse for OptionKeyValue {
             "async_actions" => Ok(OptionKeyValue::AsyncActions(
                 input.parse::<syn::LitBool>()?.value,
             )),
+            "vis" => Ok(OptionKeyValue::Vis(input.parse::<LitStr>()?.parse()?)),
             _ => Err(syn::Error::new(
                 key.span(),
-                "Unknown option key. Expected 'file_path', 'sub_fsms', 'log_level', 'naming' or \
-                 'async_actions'",
+                "Unknown option key. Expected 'file_path', 'sub_fsms', 'log_level', 'naming', \
+                 'async_actions' or 'vis'",
             )),
         }
     }
@@ -267,6 +275,27 @@ mod test {
         )));
         let not_a_bool = quote::quote!(file_path = "fsm.puml", async_actions = "true");
         assert!(Options::parse.parse2(not_a_bool).is_err());
+    }
+
+    #[test]
+    fn parse_vis() {
+        let vis = |tokens| {
+            let vis = Options::parse.parse2(tokens).unwrap().vis;
+            quote::ToTokens::to_token_stream(&vis).to_string()
+        };
+        assert_eq!(vis(quote::quote!(file_path = "fsm.puml")), "");
+        assert_eq!(
+            vis(quote::quote!(file_path = "fsm.puml", vis = "pub(crate)")),
+            "pub (crate)"
+        );
+    }
+
+    #[test]
+    fn error_on_invalid_vis() {
+        for invalid in ["pub(nowhere)", "private", "pub(crate"] {
+            let tokens = quote::quote!(file_path = "fsm.puml", vis = #invalid);
+            assert!(Options::parse.parse2(tokens).is_err(), "{invalid}");
+        }
     }
 
     #[test]

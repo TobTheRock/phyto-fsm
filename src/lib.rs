@@ -21,6 +21,7 @@ mod test;
 /// | **file_path** | Path to the FSM definition file. Required. | — |
 /// | **log_level** | Log level for state transitions: `error`, `warn`, `info`, `debug`, `trace`. | None |
 /// | **naming** | Path to a custom naming template file. | Built-in default |
+/// | **vis** | Visibility of the generated module, such as `pub(crate)`. | Private |
 ///
 /// See the [crate-level documentation](index.html) for full details.
 #[doc = include_str!("../README.md")]
@@ -77,6 +78,7 @@ fn generate_fsm_inner(input: TokenStream) -> error::Result<TokenStream> {
         naming,
         log_level: options.log_level,
         async_actions: options.async_actions,
+        vis: quote::ToTokens::to_token_stream(&options.vis),
     };
 
     let fsm_code = codegen::generate(parsed_fsm, codegen_options)?;

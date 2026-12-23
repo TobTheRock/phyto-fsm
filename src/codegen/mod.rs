@@ -17,6 +17,8 @@ pub struct Options<'a> {
     pub log_level: Option<log::Level>,
     pub naming: naming::NamingTemplate<'a>,
     pub async_actions: bool,
+    /// The visibility of the generated module, as `pub(crate)` or empty for private
+    pub vis: GeneratedCode,
 }
 
 pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCode> {
@@ -42,8 +44,9 @@ pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCo
     let fsm = generators::generate_fsm(&ctx);
 
     let module_name = &idents.module;
+    let vis = &options.vis;
     Ok(quote::quote! {
-        mod #module_name {
+        #vis mod #module_name {
             pub type NoEventData = ();
             #event_params_trait
             #data_trait

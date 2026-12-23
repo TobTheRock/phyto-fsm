@@ -43,6 +43,17 @@ From the elements given by the custom syntax the following is derived:
 | **State** | Variant of the (sub)states enum | UpperCamelCase of the state name |
 | **State** | State name | Preserved as written in PlantUML |
 
+## Module Visibility
+
+The generated module is private to the module that calls `generate_fsm!`. The `vis` option makes it visible
+further, with any Rust visibility written as a string:
+
+```rust,ignore
+generate_fsm!(file_path = "lifecycle.puml", vis = "pub(crate)");
+```
+
+The macros `data_types!` and `event_params!` stay usable only in the crate that calls `generate_fsm!`.
+
 ## Custom Naming Templates
 
 The default naming patterns for the publicly exposed generated types can be customized by providing a naming template file via the `naming` option.
