@@ -21,11 +21,12 @@ impl AsRef<Stats> for ClientActions {
 
 To skip the `()` entries, the generated module has a macro per trait that implements every type you don't name
 as `()` (`NoEventData` for event parameters). Names can come in any order, and a misspelled name is a compile
-error:
+error. Outer attributes such as doc comments go on the generated item:
 
 ```rust,ignore
 impl IClientData for ClientActions {
     client::data_types! {
+        /// Counts over the whole connection
         type Context = Stats;
         type ConnectedData = Connected;
     }
