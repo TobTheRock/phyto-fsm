@@ -254,6 +254,56 @@ pub fn state_of<A: IDoorActions>(fsm: &Door<A>) -> Option<&DoorStates<A>> {
     }
 }
 
+/// The data of `Closed`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn closed_data_mut<A: IDoorActions>(fsm: &mut Door<A>) -> Option<&mut A::ClosedData> {
+    match &mut fsm.0.state {
+        DoorRegion::Active(DoorStates::Closed(Closed { data })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Open`, if it is active (also while one of its substates is).
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn open_data_mut<A: IDoorActions>(fsm: &mut Door<A>) -> Option<&mut A::OpenData> {
+    match &mut fsm.0.state {
+        DoorRegion::Active(DoorStates::Open(Open { data, .. })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Open::Swinging`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn open_swinging_data_mut<A: IDoorActions>(
+    fsm: &mut Door<A>,
+) -> Option<&mut A::OpenSwingingData> {
+    match &mut fsm.0.state {
+        DoorRegion::Active(DoorStates::Open(Open {
+            substate: OpenStates::Swinging(OpenSwinging { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Open::Resting`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn open_resting_data_mut<A: IDoorActions>(
+    fsm: &mut Door<A>,
+) -> Option<&mut A::OpenRestingData> {
+    match &mut fsm.0.state {
+        DoorRegion::Active(DoorStates::Open(Open {
+            substate: OpenStates::Resting(OpenResting { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
 /// Returns the shared context, without access to the actions
 pub fn context<A: IDoorActions>(fsm: &Door<A>) -> &A::Context {
     fsm.0.actions.as_ref()
@@ -615,6 +665,22 @@ mod test {
 
         assert_eq!(id(&fsm), DoorState::OpenSwinging);
         assert_eq!(fsm.0.actions.calls, ["swing_open", "start_timer"]);
+    }
+
+    #[test]
+    fn data_of_the_active_states_is_mutable() {
+        let mut fsm = started(true, false);
+        assert!(open_data_mut(&mut fsm).is_none());
+
+        block_on(fsm.push(()));
+        *open_data_mut(&mut fsm).unwrap() = 5;
+
+        assert!(closed_data_mut(&mut fsm).is_none());
+        assert!(open_swinging_data_mut(&mut fsm).is_some());
+        assert!(matches!(
+            state_of(&fsm),
+            Some(DoorStates::Open(Open { data: 5, .. }))
+        ));
     }
 
     #[test]

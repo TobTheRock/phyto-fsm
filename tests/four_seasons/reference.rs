@@ -696,6 +696,181 @@ pub fn state_of<A: IPlantFsmActions>(fsm: &PlantFsm<A>) -> Option<&PlantFsmState
     }
 }
 
+/// The data of `Winter`, if it is active (also while one of its substates is).
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn winter_data_mut<A: IPlantFsmActions>(fsm: &mut PlantFsm<A>) -> Option<&mut A::WinterData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Winter(Winter { data, .. })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Winter::Freezing`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn winter_freezing_data_mut<A: IPlantFsmActions>(
+    fsm: &mut PlantFsm<A>,
+) -> Option<&mut A::WinterFreezingData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Winter(Winter {
+            substate: WinterStates::Freezing(WinterFreezing { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Winter::Mild`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn winter_mild_data_mut<A: IPlantFsmActions>(
+    fsm: &mut PlantFsm<A>,
+) -> Option<&mut A::WinterMildData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Winter(Winter {
+            substate: WinterStates::Mild(WinterMild { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Winter::ArcticBlast`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn winter_arctic_blast_data_mut<A: IPlantFsmActions>(
+    fsm: &mut PlantFsm<A>,
+) -> Option<&mut A::WinterArcticBlastData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Winter(Winter {
+            substate: WinterStates::ArcticBlast(WinterArcticBlast { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Spring`, if it is active (also while one of its substates is).
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn spring_data_mut<A: IPlantFsmActions>(fsm: &mut PlantFsm<A>) -> Option<&mut A::SpringData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Spring(Spring { data, .. })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Spring::Brisk`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn spring_brisk_data_mut<A: IPlantFsmActions>(
+    fsm: &mut PlantFsm<A>,
+) -> Option<&mut A::SpringBriskData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Spring(Spring {
+            substate: SpringStates::Brisk(SpringBrisk { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Spring::Temperate`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn spring_temperate_data_mut<A: IPlantFsmActions>(
+    fsm: &mut PlantFsm<A>,
+) -> Option<&mut A::SpringTemperateData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Spring(Spring {
+            substate: SpringStates::Temperate(SpringTemperate { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Summer`, if it is active (also while one of its substates is).
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn summer_data_mut<A: IPlantFsmActions>(fsm: &mut PlantFsm<A>) -> Option<&mut A::SummerData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Summer(Summer { data, .. })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Summer::Balmy`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn summer_balmy_data_mut<A: IPlantFsmActions>(
+    fsm: &mut PlantFsm<A>,
+) -> Option<&mut A::SummerBalmyData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Summer(Summer {
+            substate: SummerStates::Balmy(SummerBalmy { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Summer::Scorching`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn summer_scorching_data_mut<A: IPlantFsmActions>(
+    fsm: &mut PlantFsm<A>,
+) -> Option<&mut A::SummerScorchingData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Summer(Summer {
+            substate: SummerStates::Scorching(SummerScorching { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Autumn`, if it is active (also while one of its substates is).
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn autumn_data_mut<A: IPlantFsmActions>(fsm: &mut PlantFsm<A>) -> Option<&mut A::AutumnData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Autumn(Autumn { data, .. })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Autumn::Crisp`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn autumn_crisp_data_mut<A: IPlantFsmActions>(
+    fsm: &mut PlantFsm<A>,
+) -> Option<&mut A::AutumnCrispData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Autumn(Autumn {
+            substate: AutumnStates::Crisp(AutumnCrisp { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
+/// The data of `Autumn::Pleasant`, if it is active.
+/// Changes the data only, never which state is active.
+#[allow(dead_code)] // a caller changes the data of some states only
+pub fn autumn_pleasant_data_mut<A: IPlantFsmActions>(
+    fsm: &mut PlantFsm<A>,
+) -> Option<&mut A::AutumnPleasantData> {
+    match &mut fsm.0.state {
+        PlantFsmRegion::Active(PlantFsmStates::Autumn(Autumn {
+            substate: AutumnStates::Pleasant(AutumnPleasant { data }),
+            ..
+        })) => Some(data),
+        _ => None,
+    }
+}
+
 /// Returns the shared context, without access to the actions
 pub fn context<A: IPlantFsmActions>(fsm: &PlantFsm<A>) -> &A::Context {
     fsm.0.actions.as_ref()
@@ -1122,7 +1297,7 @@ where
 
 #[cfg(test)]
 mod test {
-    use mockall::{mock, predicate};
+    use mockall::{Sequence, mock, predicate};
 
     use super::{
         Autumn, AutumnCrisp, AutumnStates, IPlantFsmActions, IPlantFsmData, IPlantFsmEventParams,
@@ -1309,6 +1484,50 @@ mod test {
         fsm.time_advances(time);
         fsm.time_advances(time);
         // To/Out Scorching
+        fsm.temperature_rises(());
+        fsm.temperature_drops(());
+    }
+
+    #[test]
+    fn test_state_data_mut() {
+        let mut actions = setup();
+        actions.expect_as_ref().return_const(42u32);
+        actions
+            .expect_winter_is_coming()
+            .returning(|winter| *winter += 1);
+        // The guard of `Freezing` runs on each entry: first with the data from `start`, then
+        // with the data changed from outside
+        let mut entries = Sequence::new();
+        actions
+            .expect_has_very_cold_weather()
+            .withf(|winter, _| *winter == 6)
+            .times(1)
+            .in_sequence(&mut entries)
+            .returning(|_, _| false);
+        actions
+            .expect_has_very_cold_weather()
+            .withf(|winter, _| *winter == 20)
+            .times(1)
+            .in_sequence(&mut entries)
+            .returning(|_, _| false);
+
+        let mut fsm = super::start(actions, 5);
+
+        // A composite's data is reachable while one of its substates is active
+        *super::winter_data_mut(&mut fsm).unwrap() = 20;
+        *super::winter_freezing_data_mut(&mut fsm).unwrap() = 3;
+        assert!(matches!(
+            super::state_of(&fsm),
+            Some(PlantFsmStates::Winter(Winter {
+                data: 20,
+                substate: WinterStates::Freezing(WinterFreezing { data: 3 })
+            }))
+        ));
+        // Inactive states have no data
+        assert!(super::winter_mild_data_mut(&mut fsm).is_none());
+        assert!(super::spring_data_mut(&mut fsm).is_none());
+
+        // Freezing -> Mild -> Freezing: the guard sees the changed data
         fsm.temperature_rises(());
         fsm.temperature_drops(());
     }
