@@ -106,3 +106,37 @@ fn type_macros_default_omitted_types() {
     fsm.go_to_b(());
     fsm.go_to_a(7);
 }
+
+struct ActionsWithAttributedTypes;
+impl ITestFsmEventParams for ActionsWithAttributedTypes {
+    test_fsm::event_params! {
+        /// The number `go_to_a` carries
+        #[allow(clippy::disallowed_types)]
+        type GoToAParams = u8;
+    }
+}
+impl ITestFsmData for ActionsWithAttributedTypes {
+    test_fsm::data_types! {
+        /// What `StateB` counts
+        #[allow(clippy::disallowed_types)]
+        type StateBData = u32;
+    }
+}
+impl AsRef<()> for ActionsWithAttributedTypes {
+    fn as_ref(&self) -> &() {
+        &()
+    }
+}
+impl ITestFsmActions for ActionsWithAttributedTypes {
+    fn handle_go_to_b(&mut self, _state_a: &mut (), _event: ()) -> u32 {
+        42
+    }
+    fn handle_go_to_a(&mut self, _state_b: &mut u32, _event: u8) {}
+}
+
+#[test]
+fn type_macros_take_attributes() {
+    let mut fsm = test_fsm::start_default(ActionsWithAttributedTypes);
+    fsm.go_to_b(());
+    fsm.go_to_a(7);
+}

@@ -1,18 +1,25 @@
 //! `__default_types! { [A, B, C] type B = u8; }` expands to the associated types `A`, `B` and `C`,
-//! each one not given as `()`. Backs the `data_types!` and `event_params!` macros generated per FSM.
+//! each one not given as `()`. The outer attributes of a given type, such as doc comments, go on
+//! its generated item. Backs the `data_types!` and `event_params!` macros generated per FSM.
 
 use std::collections::HashMap;
 
 use quote::quote;
 use syn::{
-    Ident, Token, Type, bracketed,
+    Attribute, Ident, Token, Type, bracketed,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
 
 pub struct DefaultTypes {
     names: Punctuated<Ident, Token![,]>,
-    given: Vec<(Ident, Type)>,
+    given: Vec<GivenType>,
+}
+
+struct GivenType {
+    attrs: Vec<Attribute>,
+    name: Ident,
+    ty: Type,
 }
 
 impl Parse for DefaultTypes {
@@ -23,12 +30,13 @@ impl Parse for DefaultTypes {
 
         let mut given = Vec::new();
         while !input.is_empty() {
+            let attrs = input.call(Attribute::parse_outer)?;
             input.parse::<Token![type]>()?;
             let name = input.parse()?;
             input.parse::<Token![=]>()?;
             let ty = input.parse()?;
             input.parse::<Token![;]>()?;
-            given.push((name, ty));
+            given.push(GivenType { attrs, name, ty });
         }
         Ok(Self { names, given })
     }
@@ -36,7 +44,7 @@ impl Parse for DefaultTypes {
 
 pub fn expand(input: DefaultTypes) -> syn::Result<proc_macro2::TokenStream> {
     let mut given = HashMap::new();
-    for (name, ty) in input.given {
+    for GivenType { attrs, name, ty } in input.given {
         if !input.names.iter().any(|known| *known == name) {
             let expected = input.names.iter().map(Ident::to_string);
             let expected = expected.collect::<Vec<_>>().join(", ");
@@ -47,11 +55,11 @@ pub fn expand(input: DefaultTypes) -> syn::Result<proc_macro2::TokenStream> {
             let message = format!("type `{name}` is given more than once");
             return Err(syn::Error::new(name.span(), message));
         }
-        given.insert(name, ty);
+        given.insert(name, (attrs, ty));
     }
 
     let types = input.names.iter().map(|name| match given.get(name) {
-        Some(ty) => quote! { type #name = #ty; },
+        Some((attrs, ty)) => quote! { #(#attrs)* type #name = #ty; },
         None => quote! { type #name = (); },
     });
     Ok(quote! { #(#types)* })
@@ -83,6 +91,26 @@ mod test {
         assert_eq!(
             expanded,
             quote! { type A = Vec<u32>; type B = (); type C = u8; }.to_string()
+        );
+    }
+
+    #[test]
+    fn passes_attributes_on_to_named_types() {
+        let expanded = expand_ok(quote! {
+            [A, B]
+            /// The first
+            #[allow(dead_code)]
+            type A = u8;
+        });
+        assert_eq!(
+            expanded,
+            quote! {
+                /// The first
+                #[allow(dead_code)]
+                type A = u8;
+                type B = ();
+            }
+            .to_string()
         );
     }
 
