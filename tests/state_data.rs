@@ -159,24 +159,24 @@ type Client = client::Client<ClientActions>;
 
 fn reconnecting(fsm: &Client) -> &Reconnecting {
     match client::state_of(fsm) {
-        Some(ClientStates::Reconnecting(state)) => &state.data,
+        ClientStates::Reconnecting(state) => &state.data,
         _ => panic!("not reconnecting"),
     }
 }
 
 fn backoff(fsm: &Client) -> &Backoff {
     match client::state_of(fsm) {
-        Some(ClientStates::Reconnecting(client::Reconnecting {
+        ClientStates::Reconnecting(client::Reconnecting {
             substate: ReconnectingStates::Backoff(backoff),
             ..
-        })) => &backoff.data,
+        }) => &backoff.data,
         _ => panic!("not in backoff"),
     }
 }
 
 fn connected(fsm: &Client) -> &Connected {
     match client::state_of(fsm) {
-        Some(ClientStates::Connected(state)) => &state.data,
+        ClientStates::Connected(state) => &state.data,
         _ => panic!("not connected"),
     }
 }
@@ -202,9 +202,9 @@ fn start_passes_the_initial_data() {
 
     assert!(matches!(
         client::state_of(&fsm),
-        Some(ClientStates::Disconnected(client::Disconnected {
+        ClientStates::Disconnected(client::Disconnected {
             data: Disconnected { connects: 7 }
-        }))
+        })
     ));
 }
 
@@ -212,15 +212,12 @@ fn start_passes_the_initial_data() {
 fn start_default_creates_the_initial_data_by_default() {
     let fsm = client::start_default(ClientActions::new(1));
 
-    assert_eq!(
-        client::state_of(&fsm).map(|s| s.id()),
-        Some(ClientState::Disconnected)
-    );
+    assert_eq!(client::state_of(&fsm).id(), ClientState::Disconnected);
     assert!(matches!(
         client::state_of(&fsm),
-        Some(ClientStates::Disconnected(client::Disconnected {
+        ClientStates::Disconnected(client::Disconnected {
             data: Disconnected { connects: 0 }
-        }))
+        })
     ));
 }
 
@@ -239,8 +236,8 @@ fn transition_action_receives_source_data_and_creates_target_data() {
         }
     );
     assert_eq!(
-        client::state_of(&fsm).map(|s| s.id()),
-        Some(ClientState::ReconnectingConnecting),
+        client::state_of(&fsm).id(),
+        ClientState::ReconnectingConnecting,
         "the initial substate is entered with default data"
     );
 }
@@ -255,8 +252,8 @@ fn composite_data_survives_substate_changes() {
 
     wait_and_retry(&mut fsm);
     assert_eq!(
-        client::state_of(&fsm).map(|s| s.id()),
-        Some(ClientState::ReconnectingConnecting)
+        client::state_of(&fsm).id(),
+        ClientState::ReconnectingConnecting
     );
     assert_eq!(
         reconnecting(&fsm).attempts,
@@ -313,16 +310,16 @@ fn substate_actions_and_guards_see_parent_and_own_data() {
     // guarded by the substate's data
     fsm.retry(());
     assert_eq!(
-        client::state_of(&fsm).map(|s| s.id()),
-        Some(ClientState::ReconnectingBackoff),
+        client::state_of(&fsm).id(),
+        ClientState::ReconnectingBackoff,
         "backoff not elapsed yet"
     );
 
     fsm.tick(());
     fsm.retry(());
     assert_eq!(
-        client::state_of(&fsm).map(|s| s.id()),
-        Some(ClientState::ReconnectingConnecting)
+        client::state_of(&fsm).id(),
+        ClientState::ReconnectingConnecting
     );
 }
 
@@ -383,8 +380,8 @@ fn transition_without_action_creates_default_data() {
 
     assert!(matches!(
         client::state_of(&fsm),
-        Some(ClientStates::Disconnected(client::Disconnected {
+        ClientStates::Disconnected(client::Disconnected {
             data: Disconnected { connects: 0 }
-        }))
+        })
     ));
 }

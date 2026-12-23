@@ -688,11 +688,12 @@ where
 // Accessors are free functions rather than methods, so they can't clash with the event methods
 // of `PlantFsm` (e.g. an event called `State`).
 
-/// Returns the active states with their data. If the FSM has ended None is returned.
-pub fn state_of<A: IPlantFsmActions>(fsm: &PlantFsm<A>) -> Option<&PlantFsmStates<A>> {
+/// Returns the active states with their data. The diagram has no final state, so the machine
+/// never ends.
+pub fn state_of<A: IPlantFsmActions>(fsm: &PlantFsm<A>) -> &PlantFsmStates<A> {
     match &fsm.0.state {
-        PlantFsmRegion::Active(state) => Some(state),
-        PlantFsmRegion::Final => None,
+        PlantFsmRegion::Active(state) => state,
+        PlantFsmRegion::Final(never) => match *never {},
     }
 }
 
@@ -770,9 +771,10 @@ enum PlantFsmQueued<A: IPlantFsmActions> {
 // changed in place, `Final` only ever means "ended", never "a transition is in progress".
 enum PlantFsmRegion<S> {
     Active(S),
-    // The region has ended (`--> [*]`), none in this diagram
+    // The region has ended (`--> [*]`). The diagram has none, so the variant holds an
+    // uninhabited type: it can't be built, and matches on it need no value for it.
     #[allow(dead_code)]
-    Final,
+    Final(std::convert::Infallible),
 }
 
 // What one transition step did. The state itself stays in the machine.
@@ -1115,7 +1117,7 @@ where
     fn current(&self) -> String {
         match &self.state {
             PlantFsmRegion::Active(state) => state.id().to_string(),
-            PlantFsmRegion::Final => "[*]".to_string(),
+            PlantFsmRegion::Final(_) => "[*]".to_string(),
         }
     }
 }
@@ -1226,10 +1228,7 @@ mod test {
         fsm.temperature_drops(());
         fsm.time_advances(time);
         fsm.time_advances(time);
-        assert_eq!(
-            super::state_of(&fsm).map(PlantFsmStates::id),
-            Some(PlantFsmState::WinterFreezing)
-        );
+        assert_eq!(super::state_of(&fsm).id(), PlantFsmState::WinterFreezing);
     }
 
     #[test]
@@ -1259,25 +1258,19 @@ mod test {
         actions.expect_end_heat_wave().never();
 
         let mut fsm = super::start_default(actions);
-        assert_eq!(
-            super::state_of(&fsm).map(PlantFsmStates::id),
-            Some(PlantFsmState::WinterArcticBlast)
-        );
+        assert_eq!(super::state_of(&fsm).id(), PlantFsmState::WinterArcticBlast);
 
         // Defer TemperatureRises while in ArcticBlast
         fsm.temperature_rises(());
-        assert_eq!(
-            super::state_of(&fsm).map(PlantFsmStates::id),
-            Some(PlantFsmState::WinterArcticBlast)
-        );
+        assert_eq!(super::state_of(&fsm).id(), PlantFsmState::WinterArcticBlast);
         assert_eq!(fsm.0.events.len(), 1, "Event should be deferred, not lost");
 
         // TimeAdvances transitions Winter→Spring::Brisk
         // Then deferred TemperatureRises fires: Brisk→Temperate
         fsm.time_advances(42);
         assert_eq!(
-            super::state_of(&fsm).map(PlantFsmStates::id),
-            Some(PlantFsmState::SpringTemperate),
+            super::state_of(&fsm).id(),
+            PlantFsmState::SpringTemperate,
             "Deferred TemperatureRises should have fired in Spring::Brisk"
         );
         assert_eq!(fsm.0.events.len(), 0, "Deferred event should be consumed");
@@ -1356,20 +1349,20 @@ mod test {
         assert_eq!(super::context(&fsm), &42);
         assert!(matches!(
             super::state_of(&fsm),
-            Some(PlantFsmStates::Winter(Winter {
+            PlantFsmStates::Winter(Winter {
                 data: 6,
                 substate: WinterStates::Freezing(WinterFreezing { data: 0 })
-            }))
+            })
         ));
 
         // Winter -> Spring: no action, so Spring's data is Default
         fsm.time_advances(1);
         assert!(matches!(
             super::state_of(&fsm),
-            Some(PlantFsmStates::Spring(Spring {
+            PlantFsmStates::Spring(Spring {
                 data: 0,
                 substate: SpringStates::Brisk(SpringBrisk { data: 0 })
-            }))
+            })
         ));
 
         // Spring -> Summer, Balmy -> Scorching (Default data), combustion
@@ -1378,40 +1371,40 @@ mod test {
         fsm.temperature_rises(());
         assert!(matches!(
             super::state_of(&fsm),
-            Some(PlantFsmStates::Summer(Summer {
+            PlantFsmStates::Summer(Summer {
                 data: 0,
                 substate: SummerStates::Scorching(SummerScorching { data: 11 })
-            }))
+            })
         ));
 
         // Scorching -> Balmy: the substate's data is dropped, the parent's survives
         fsm.temperature_drops(());
         assert!(matches!(
             super::state_of(&fsm),
-            Some(PlantFsmStates::Summer(Summer {
+            PlantFsmStates::Summer(Summer {
                 data: 11,
                 substate: SummerStates::Balmy(SummerBalmy { data: 0 })
-            }))
+            })
         ));
 
         // Summer -> Autumn: data created by ripen_fruit
         fsm.time_advances(1);
         assert!(matches!(
             super::state_of(&fsm),
-            Some(PlantFsmStates::Autumn(Autumn {
+            PlantFsmStates::Autumn(Autumn {
                 data: 3,
                 substate: AutumnStates::Crisp(AutumnCrisp { data: 0 })
-            }))
+            })
         ));
 
         // Autumn -> Winter: new Winter data from drop_petals
         fsm.time_advances(1);
         assert!(matches!(
             super::state_of(&fsm),
-            Some(PlantFsmStates::Winter(Winter {
+            PlantFsmStates::Winter(Winter {
                 data: 8,
                 substate: WinterStates::Freezing(WinterFreezing { data: 0 })
-            }))
+            })
         ));
     }
 }

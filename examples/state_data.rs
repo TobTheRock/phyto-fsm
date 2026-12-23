@@ -136,14 +136,14 @@ impl IClientActions for ClientActions {
 type Client = client::Client<ClientActions>;
 
 fn attempts(c: &Client) -> u32 {
-    match client::state_of(c).expect("running") {
+    match client::state_of(c) {
         ClientStates::Reconnecting(state) => state.data.attempts,
         _ => panic!("not reconnecting"),
     }
 }
 
 fn backoff_ticks(c: &Client) -> Option<u32> {
-    match client::state_of(c).expect("running") {
+    match client::state_of(c) {
         ClientStates::Reconnecting(client::Reconnecting {
             substate: ReconnectingStates::Backoff(backoff),
             ..
@@ -177,7 +177,7 @@ fn main() {
 
     c.established(Socket { received: vec![] });
     c.received(b"hi".to_vec());
-    let Some(ClientStates::Connected(con)) = client::state_of(&c) else {
+    let ClientStates::Connected(con) = client::state_of(&c) else {
         panic!("not connected")
     };
     assert_eq!(con.data.addr, "example.org:80");
@@ -201,9 +201,9 @@ fn main() {
     c.failed(());
     assert!(matches!(
         client::state_of(&c),
-        Some(ClientStates::Disconnected(client::Disconnected {
+        ClientStates::Disconnected(client::Disconnected {
             data: Disconnected { connects: 0 }
-        }))
+        })
     ));
 
     // initial data via Default
@@ -211,9 +211,6 @@ fn main() {
         max_attempts: 0,
         stats: Stats::default(),
     });
-    assert_eq!(
-        client::state_of(&c).map(|s| s.id()),
-        Some(client::ClientState::Disconnected)
-    );
+    assert_eq!(client::state_of(&c).id(), client::ClientState::Disconnected);
     println!("ok");
 }

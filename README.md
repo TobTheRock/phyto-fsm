@@ -119,7 +119,7 @@ fn main() {
 
     assert_eq!(fsm.water(50), PlantEventOutcome::Discarded); // the guard says no
     assert_eq!(fsm.water(200), PlantEventOutcome::Handled); // germinates, then sprouts
-    assert_eq!(plant::state_of(&fsm).map(|s| s.id()), Some(PlantState::Growing));
+    assert_eq!(plant::state_of(&fsm).id(), PlantState::Growing);
 
     fsm.drought(());
     fsm.water(10); // Wilting -> Growing needs no guard, sprouts again

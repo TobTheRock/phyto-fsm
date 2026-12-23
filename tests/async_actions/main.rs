@@ -109,7 +109,7 @@ fn started_with(unlocked: bool, stopped: Arc<AtomicBool>) -> Door<Recorder> {
 }
 
 fn id(fsm: &Door<Recorder>) -> DoorState {
-    door::state_of(fsm).unwrap().id()
+    door::state_of(fsm).id()
 }
 
 fn calls(fsm: &Door<Recorder>) -> &[&'static str] {
@@ -168,7 +168,7 @@ fn direct_transition_follows_the_event() {
 
     assert!(matches!(
         door::state_of(&fsm),
-        Some(DoorStates::Open(Open { data: 1, .. }))
+        DoorStates::Open(Open { data: 1, .. })
     ));
     assert_eq!(id(&fsm), DoorState::OpenResting);
 }

@@ -106,38 +106,38 @@ fn test_transitions() {
 
     let mut fsm = plant_fsm::start_default(actions);
     assert_eq!(
-        plant_fsm::state_of(&fsm).map(|s| s.id()),
-        Some(plant_fsm::PlantFsmState::WinterFreezing)
+        plant_fsm::state_of(&fsm).id(),
+        plant_fsm::PlantFsmState::WinterFreezing
     );
 
     fsm.temperature_rises(());
     assert_eq!(
-        plant_fsm::state_of(&fsm).map(|s| s.id()),
-        Some(plant_fsm::PlantFsmState::WinterMild)
+        plant_fsm::state_of(&fsm).id(),
+        plant_fsm::PlantFsmState::WinterMild
     );
 
     fsm.time_advances(time);
     assert_eq!(
-        plant_fsm::state_of(&fsm).map(|s| s.id()),
-        Some(plant_fsm::PlantFsmState::SpringBrisk)
+        plant_fsm::state_of(&fsm).id(),
+        plant_fsm::PlantFsmState::SpringBrisk
     );
 
     fsm.time_advances(time);
     assert_eq!(
-        plant_fsm::state_of(&fsm).map(|s| s.id()),
-        Some(plant_fsm::PlantFsmState::SummerBalmy)
+        plant_fsm::state_of(&fsm).id(),
+        plant_fsm::PlantFsmState::SummerBalmy
     );
 
     fsm.temperature_drops(());
     fsm.time_advances(time);
     assert_eq!(
-        plant_fsm::state_of(&fsm).map(|s| s.id()),
-        Some(plant_fsm::PlantFsmState::AutumnCrisp)
+        plant_fsm::state_of(&fsm).id(),
+        plant_fsm::PlantFsmState::AutumnCrisp
     );
 
     fsm.time_advances(time);
     assert_eq!(
-        plant_fsm::state_of(&fsm).map(|s| s.id()),
-        Some(plant_fsm::PlantFsmState::WinterFreezing)
+        plant_fsm::state_of(&fsm).id(),
+        plant_fsm::PlantFsmState::WinterFreezing
     );
 }

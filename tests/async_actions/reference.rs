@@ -246,11 +246,12 @@ pub async fn start_default<A: IDoorActions>(actions: A) -> Door<A> {
     start(actions, Default::default()).await
 }
 
-/// Returns the active states with their data. If the FSM has ended None is returned.
-pub fn state_of<A: IDoorActions>(fsm: &Door<A>) -> Option<&DoorStates<A>> {
+/// Returns the active states with their data. The diagram has no final state, so the machine
+/// never ends.
+pub fn state_of<A: IDoorActions>(fsm: &Door<A>) -> &DoorStates<A> {
     match &fsm.0.state {
-        DoorRegion::Active(state) => Some(state),
-        DoorRegion::Final => None,
+        DoorRegion::Active(state) => state,
+        DoorRegion::Final(never) => match *never {},
     }
 }
 
@@ -308,9 +309,10 @@ enum DoorQueued<A: IDoorActions> {
 // in place, `Final` only ever means "ended", never "a transition is in progress".
 enum DoorRegion<S> {
     Active(S),
-    // The region has ended (`--> [*]`), none in this diagram
+    // The region has ended (`--> [*]`). The diagram has none, so the variant holds an
+    // uninhabited type: it can't be built, and matches on it need no value for it.
     #[allow(dead_code)]
-    Final,
+    Final(std::convert::Infallible),
 }
 
 // What one transition step did. The state itself stays in the machine.
@@ -501,7 +503,7 @@ impl<A: IDoorActions> DoorInner<A> {
     fn current(&self) -> String {
         match &self.state {
             DoorRegion::Active(state) => state.id().to_string(),
-            DoorRegion::Final => "[*]".to_string(),
+            DoorRegion::Final(_) => "[*]".to_string(),
         }
     }
 }
@@ -604,7 +606,7 @@ mod test {
     }
 
     fn id(fsm: &Door<Recorder>) -> DoorState {
-        state_of(fsm).unwrap().id()
+        state_of(fsm).id()
     }
 
     #[test]
@@ -664,10 +666,10 @@ mod test {
 
         block_on(fsm.push(()));
 
-        let Some(DoorStates::Open(Open {
+        let DoorStates::Open(Open {
             data: timer_starts,
             substate: OpenStates::Resting(OpenResting { data: () }),
-        })) = state_of(&fsm)
+        }) = state_of(&fsm)
         else {
             panic!("expected Open::Resting");
         };

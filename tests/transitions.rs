@@ -94,14 +94,14 @@ fn event_list_every_event_transitions() {
     fsm.go_to_b(());
     fsm.go_to_a(());
     assert_eq!(
-        test_fsm::state_of(&fsm).map(|s| s.id()),
-        Some(test_fsm::TestFsmState::StateA)
+        test_fsm::state_of(&fsm).id(),
+        test_fsm::TestFsmState::StateA
     );
 
     fsm.go_to_b(());
     fsm.go_to_a_differently(());
     assert_eq!(
-        test_fsm::state_of(&fsm).map(|s| s.id()),
-        Some(test_fsm::TestFsmState::StateA)
+        test_fsm::state_of(&fsm).id(),
+        test_fsm::TestFsmState::StateA
     );
 }

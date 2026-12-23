@@ -1,4 +1,13 @@
 use crate::codegen::{GenerationContext, extract, tree};
+use crate::fsm::Transition;
+
+/// Whether the diagram has a top-level final state. The builder moves the final states of
+/// substates onto their composite's completion transitions, so every final state left is one.
+fn can_end(ctx: &GenerationContext) -> bool {
+    ctx.fsm
+        .transitions()
+        .any(|transition| matches!(transition, Transition::Final { .. }))
+}
 
 pub fn generate_fsm(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let machine = generate_machine(ctx);
@@ -31,6 +40,28 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         "Starts the machine in `{}` with default data. This may already trigger actions.",
         initial.key()
     );
+
+    let state_of = if can_end(ctx) {
+        quote::quote! {
+            #[doc = "Returns the active states with their data. If the FSM has ended None is returned."]
+            pub fn state_of<A: #action>(fsm: &#fsm<A>) -> Option<&#states_enum<A>> {
+                match &fsm.0.state {
+                    #region::Active(state) => Some(state),
+                    #region::Final => None,
+                }
+            }
+        }
+    } else {
+        quote::quote! {
+            #[doc = "Returns the active states with their data. The diagram has no final state, so the machine never ends."]
+            pub fn state_of<A: #action>(fsm: &#fsm<A>) -> &#states_enum<A> {
+                match &fsm.0.state {
+                    #region::Active(state) => state,
+                    #region::Final(never) => match *never {},
+                }
+            }
+        }
+    };
 
     let methods = extract::events(ctx.fsm).map(|event| {
         let fn_ident = event.method_ident();
@@ -75,13 +106,7 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         // Accessors are free functions rather than methods, so they can't clash with the event
         // methods of the machine.
 
-        #[doc = "Returns the active states with their data. If the FSM has ended None is returned."]
-        pub fn state_of<A: #action>(fsm: &#fsm<A>) -> Option<&#states_enum<A>> {
-            match &fsm.0.state {
-                #region::Active(state) => Some(state),
-                #region::Final => None,
-            }
-        }
+        #state_of
 
         #[doc = "Returns the shared context, without access to the actions"]
         pub fn context<A: #action>(fsm: &#fsm<A>) -> &A::Context {
@@ -113,6 +138,13 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let initial = ctx.fsm.initial_state();
     let initial_data = initial.data_type_ident();
     let initial_state = tree::built(ctx, &initial, quote::quote! { initial });
+    // Without a final state, `Final` holds an uninhabited type: it can't be built, and a match
+    // on the region needs no value for it.
+    let final_variant = if can_end(ctx) {
+        quote::quote! { Final }
+    } else {
+        quote::quote! { Final(std::convert::Infallible) }
+    };
     let Logging {
         current,
         capture_event,
@@ -138,7 +170,7 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         enum #region<S> {
             Active(S),
             #[allow(dead_code)]
-            Final,
+            #final_variant,
         }
 
         // What one transition step did. The state itself stays in the machine.
@@ -282,7 +314,8 @@ fn logging(ctx: &GenerationContext) -> Logging {
             fn current(&self) -> String {
                 match &self.state {
                     #region::Active(state) => state.id().to_string(),
-                    #region::Final => "[*]".to_string(),
+                    // matches the unit and the uninhabited `Final` alike
+                    #region::Final { .. } => "[*]".to_string(),
                 }
             }
         },
