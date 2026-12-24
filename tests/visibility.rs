@@ -31,7 +31,7 @@ fn module_is_usable_outside_its_parent() {
     let mut fsm = test_fsm::start_default(Actions);
     fsm.go_to_b(());
     assert_eq!(
-        test_fsm::state_of(&fsm).map(|state| state.id()),
-        Some(test_fsm::TestFsmState::StateB)
+        test_fsm::state_of(&fsm).id(),
+        test_fsm::TestFsmState::StateB
     );
 }
