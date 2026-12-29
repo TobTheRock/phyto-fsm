@@ -5,7 +5,7 @@
 /// - Discarded events are reported with the innermost active state
 /// - In a diagram that can end, the step into `[*]` is reported by `on_end`, also by a direct
 ///   transition, and events after the end by no hook
-/// - Internal transitions call no hook, deferred events one once processed
+/// - Internal transitions are reported with `from` equal to `to`, deferred events once processed
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -244,7 +244,7 @@ mod internal {
     }
 
     #[test]
-    fn internal_transitions_call_no_hook() {
+    fn internal_transitions_report_the_state_they_stay_in() {
         let log = Log::default();
         let mut fsm = internal_transitions::start_default(Recorder(log.clone()));
 
@@ -257,8 +257,10 @@ mod internal {
         assert_eq!(
             log.take(),
             [
+                "StateA -[InternalEvent]-> StateA",
                 "StateA -[SelfTransitionEvent]-> StateA",
                 "StateA -[GoToB]-> StateB::StateBA",
+                "StateB::StateBA -[InternalEvent]-> StateB::StateBA",
                 "StateB::StateBA: GoToB discarded",
             ]
         );

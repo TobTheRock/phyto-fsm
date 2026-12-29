@@ -175,9 +175,9 @@ pub trait IPlantFsmActions:
         winter_freezing_data: &Self::WinterFreezingData,
     ) -> bool;
 
-    /// Hook called after each external transition, once the entry actions ran. `from` and `to`
-    /// are the innermost active states, `event` is `None` for a direct transition. Not called for
-    /// internal transitions. Does nothing by default.
+    /// Hook called after each transition, once its actions ran. `from` and `to` are the innermost
+    /// active states, equal for an internal transition. `event` is `None` for a direct transition.
+    /// Does nothing by default.
     #[allow(unused_variables)]
     fn on_transition(
         &mut self,
@@ -889,7 +889,10 @@ where
                 self.actions.on_discarded(from, id);
                 PlantFsmEventOutcome::Discarded
             }
-            PlantFsmTransitionOutcome::Internal => PlantFsmEventOutcome::Handled,
+            PlantFsmTransitionOutcome::Internal => {
+                self.actions.on_transition(from, from, Some(id));
+                PlantFsmEventOutcome::Handled
+            }
             PlantFsmTransitionOutcome::Changed | PlantFsmTransitionOutcome::Ended => {
                 let to = self.active();
                 debug!("PlantFsm: {} -[{}]-> {}", from, id, to);
@@ -1557,7 +1560,7 @@ mod test {
         fsm.time_advances(());
         fsm.time_advances(());
         fsm.temperature_rises(());
-        // Internal transition: no hook
+        // Internal transition: the state stays
         fsm.temperature_rises(());
         fsm.temperature_drops(());
         assert_eq!(
@@ -1568,6 +1571,7 @@ mod test {
                 // after the entry action of the target
                 StartHeatWave,
                 Transition(SummerBalmy, SummerScorching, Some(TemperatureRises)),
+                Transition(SummerScorching, SummerScorching, Some(TemperatureRises)),
                 Transition(SummerScorching, SummerBalmy, Some(TemperatureDrops)),
             ]
         );

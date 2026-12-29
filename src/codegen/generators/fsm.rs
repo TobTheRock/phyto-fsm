@@ -249,7 +249,10 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
                         self.actions.on_discarded(from, id);
                         #event_outcome::Discarded
                     }
-                    #outcome::Internal => #event_outcome::Handled,
+                    #outcome::Internal => {
+                        self.actions.on_transition(from, from, Some(id));
+                        #event_outcome::Handled
+                    }
                     #outcome::Changed | #outcome::Ended => {
                         #report_event
                         self.complete() #awaited;

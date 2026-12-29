@@ -211,15 +211,14 @@ fn generate_hooks(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let event = &ctx.idents.event_id_enum;
     let [on_transition, on_discarded, on_end] = HOOKS.map(|hook| quote::format_ident!("{hook}"));
     let dropped = if ctx.asyncness.is_async() {
-        "\n\nIf an event's future is dropped after the commit, before the entry actions finished, \
-         the call is skipped."
+        "\n\nIf an event's future is dropped before the actions finished, the call is skipped."
     } else {
         ""
     };
     let transition_doc = format!(
-        "Hook called after each external transition, once the entry actions ran. `from` and `to` \
-         are the innermost active states, `event` is `None` for a direct transition. Not called \
-         for internal transitions. Does nothing by default.{dropped}"
+        "Hook called after each transition, once its actions ran. `from` and `to` are the innermost \
+         active states, equal for an internal transition. `event` is `None` for a direct \
+         transition. Does nothing by default.{dropped}"
     );
     let after_end = if can_end(ctx) {
         " Not called after the machine ended."

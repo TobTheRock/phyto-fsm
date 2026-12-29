@@ -56,12 +56,12 @@ pub trait IDoorActions: IDoorEventParams + IDoorData + AsRef<<Self as IDoorData>
         open_swinging_data: &Self::OpenSwingingData,
     ) -> bool;
 
-    /// Hook called after each external transition, once the entry actions ran. `from` and `to`
-    /// are the innermost active states, `event` is `None` for a direct transition. Not called for
-    /// internal transitions. Does nothing by default.
+    /// Hook called after each transition, once its actions ran. `from` and `to` are the innermost
+    /// active states, equal for an internal transition. `event` is `None` for a direct transition.
+    /// Does nothing by default.
     ///
-    /// Synchronous, unlike the actions. If an event's future is dropped after the commit, the
-    /// call is skipped.
+    /// Synchronous, unlike the actions. If an event's future is dropped before the actions
+    /// finished, the call is skipped.
     #[allow(unused_variables)]
     fn on_transition(&mut self, from: DoorState, to: DoorState, event: Option<DoorEvent>) {}
     /// Hook called for each discarded event: no transition for it in the active state, or every
@@ -420,7 +420,10 @@ impl<A: IDoorActions> DoorInner<A> {
                 self.actions.on_discarded(from, id);
                 DoorEventOutcome::Discarded
             }
-            DoorTransitionOutcome::Internal => DoorEventOutcome::Handled,
+            DoorTransitionOutcome::Internal => {
+                self.actions.on_transition(from, from, Some(id));
+                DoorEventOutcome::Handled
+            }
             DoorTransitionOutcome::Changed | DoorTransitionOutcome::Ended => {
                 let to = self.active();
                 debug!("Door: {} -[{}]-> {}", from, id, to);
@@ -788,6 +791,7 @@ mod test {
     #[test]
     fn hooks_are_called_from_the_async_event_loop() {
         let mut fsm = started(false, true);
+        block_on(fsm.lock(()));
         block_on(fsm.push(()));
         fsm.0.actions.unlocked = true;
         block_on(fsm.push(()));
@@ -795,6 +799,7 @@ mod test {
         assert_eq!(
             fsm.0.actions.hooks,
             [
+                "Closed -[Lock]-> Closed",
                 "Closed: Push discarded",
                 "Closed -[Push]-> Open::Swinging",
                 "Open::Swinging -[direct]-> Open::Resting",

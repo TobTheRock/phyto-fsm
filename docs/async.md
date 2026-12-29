@@ -22,7 +22,7 @@ let outcome = fsm.push(()).await; // Handled, Deferred or Discarded
   state. Only the exit or entry actions not yet run are skipped. A direct transition left pending
   runs at the next event.
 - The hooks (`on_transition`, `on_discarded`, `on_end`) stay synchronous. If an event's future is
-  dropped after the commit, before the entry actions finished, its `on_transition` call is skipped.
+  dropped before the actions finished, its `on_transition` call is skipped.
 - The generated trait allows the `async_fn_in_trait` lint: generic code can't require `Send`
   futures from it.
 

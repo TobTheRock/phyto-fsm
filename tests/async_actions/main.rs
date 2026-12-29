@@ -248,12 +248,17 @@ fn direct_transition_runs_on_the_next_event_after_a_dropped_future() {
 fn hooks_are_called_from_the_async_event_loop() {
     let stopped = Arc::new(AtomicBool::new(false));
     let mut fsm = started_with(false, stopped.clone());
+    block_on(fsm.lock(()));
     block_on(fsm.push(()));
     block_on(fsm.pull(()));
     // Locked, so the push is discarded, and a closed door has no pull
     assert_eq!(
         hooks(&fsm),
-        ["Closed: Push discarded", "Closed: Pull discarded"]
+        [
+            "Closed -[Lock]-> Closed",
+            "Closed: Push discarded",
+            "Closed: Pull discarded"
+        ]
     );
 
     stopped.store(true, Ordering::Relaxed);

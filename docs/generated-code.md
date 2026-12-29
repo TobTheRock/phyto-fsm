@@ -61,13 +61,13 @@ impl IPlantActions for Actions {
 
 | Hook | Called |
 |------|--------|
-| `on_transition(from, to, event)` | After each external transition, once the entry actions ran. `event` is `None` for a direct transition |
+| `on_transition(from, to, event)` | After each transition, once its actions ran. `from` equals `to` for an internal transition. `event` is `None` for a direct transition |
 | `on_discarded(state, event)` | For each event that no transition handled: none for it in the active state, or every guard was false |
 | `on_end(from, event)` | When the machine reaches the top-level `[*]`, instead of `on_transition`. Only in diagrams that can end |
 
 - States are the innermost active states, as returned by `id()`. The state and event ids are
   `Copy`, `Eq` and `Hash`, so they can key a map.
-- Internal transitions call no hook. A deferred event calls one once it is processed.
+- A deferred event calls a hook once it is processed.
 - Entering the initial state on `start` calls no hook. Direct transitions taken during `start` do.
 - After the end no hook is called. The event methods return `Discarded`.
 - The hooks are synchronous, also with `async_actions`. See [Async Actions](async.md) for a dropped future.
