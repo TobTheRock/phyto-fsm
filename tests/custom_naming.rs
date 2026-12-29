@@ -17,8 +17,10 @@ generate_fsm!(
 //   params trait:  TestFsmMachineEventParams  (default: ITestFsmEventParams)
 //   data trait:    TestFsmMachineData  (default: ITestFsmData)
 //   states enum:   TestFsmMachineStates  (default: TestFsmStates)
+//   event id enum: TestFsmMachineEventId  (default: TestFsmEvent)
 use test_fsm_machine::{
-    TestFsmMachineActions, TestFsmMachineData, TestFsmMachineEventParams, TestFsmMachineStates,
+    TestFsmMachineActions, TestFsmMachineData, TestFsmMachineEventId, TestFsmMachineEventParams,
+    TestFsmMachineStates,
 };
 
 struct MyActions;
@@ -55,4 +57,5 @@ fn custom_naming_generates_correct_types() {
         test_fsm_machine::state_of(&fsm),
         TestFsmMachineStates::StateA(test_fsm_machine::StateA { data: () })
     ));
+    assert_eq!(TestFsmMachineEventId::GoToA.to_string(), "GoToA");
 }
