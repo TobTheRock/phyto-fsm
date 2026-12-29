@@ -180,11 +180,16 @@ pub fn generate_action_trait(ctx: &GenerationContext) -> proc_macro2::TokenStrea
     }
 }
 
+/// The provided methods of the actions trait: `on_transition`, `on_discarded`, and `on_end` for
+/// diagrams that can end
+const HOOKS: [&str; 3] = ["on_transition", "on_discarded", "on_end"];
+
 /// Rejects actions and guards named like a hook, as their methods would clash.
 pub fn check_hook_names(ctx: &GenerationContext) -> crate::error::Result<()> {
-    let hooks = ["on_transition", "on_discarded"]
+    let [on_transition, on_discarded, on_end] = HOOKS;
+    let hooks = [on_transition, on_discarded]
         .into_iter()
-        .chain(can_end(ctx).then_some("on_end"));
+        .chain(can_end(ctx).then_some(on_end));
     for hook in hooks {
         if let Some(method) = ctx
             .methods
@@ -204,6 +209,7 @@ pub fn check_hook_names(ctx: &GenerationContext) -> crate::error::Result<()> {
 fn generate_hooks(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let state = &ctx.idents.state_id_enum;
     let event = &ctx.idents.event_id_enum;
+    let [on_transition, on_discarded, on_end] = HOOKS.map(|hook| quote::format_ident!("{hook}"));
     let dropped = if ctx.asyncness.is_async() {
         "\n\nIf an event's future is dropped after the commit, before the entry actions finished, \
          the call is skipped."
@@ -220,18 +226,18 @@ fn generate_hooks(ctx: &GenerationContext) -> proc_macro2::TokenStream {
             #[doc = "Hook called when the machine ends, once the exit actions ran, instead of \
                      `on_transition`. `from` is the innermost state left. Does nothing by default."]
             #[allow(unused_variables)]
-            fn on_end(&mut self, from: #state, event: Option<#event>) {}
+            fn #on_end(&mut self, from: #state, event: Option<#event>) {}
         }
     });
     quote::quote! {
         #[doc = #transition_doc]
         #[allow(unused_variables)]
-        fn on_transition(&mut self, from: #state, to: #state, event: Option<#event>) {}
+        fn #on_transition(&mut self, from: #state, to: #state, event: Option<#event>) {}
         #[doc = "Hook called for each discarded event: no transition for it in the active state, or \
                  every guard was false. `state` is the innermost active state. Not called after the \
                  machine ended. Does nothing by default."]
         #[allow(unused_variables)]
-        fn on_discarded(&mut self, state: #state, event: #event) {}
+        fn #on_discarded(&mut self, state: #state, event: #event) {}
         #on_end
     }
 }
