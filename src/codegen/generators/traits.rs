@@ -221,6 +221,15 @@ fn generate_hooks(ctx: &GenerationContext) -> proc_macro2::TokenStream {
          are the innermost active states, `event` is `None` for a direct transition. Not called \
          for internal transitions. Does nothing by default.{dropped}"
     );
+    let after_end = if can_end(ctx) {
+        " Not called after the machine ended."
+    } else {
+        ""
+    };
+    let discarded_doc = format!(
+        "Hook called for each discarded event: no transition for it in the active state, or every \
+         guard was false. `state` is the innermost active state.{after_end} Does nothing by default."
+    );
     let on_end = can_end(ctx).then(|| {
         quote::quote! {
             #[doc = "Hook called when the machine ends, once the exit actions ran, instead of \
@@ -233,9 +242,7 @@ fn generate_hooks(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         #[doc = #transition_doc]
         #[allow(unused_variables)]
         fn #on_transition(&mut self, from: #state, to: #state, event: Option<#event>) {}
-        #[doc = "Hook called for each discarded event: no transition for it in the active state, or \
-                 every guard was false. `state` is the innermost active state. Not called after the \
-                 machine ended. Does nothing by default."]
+        #[doc = #discarded_doc]
         #[allow(unused_variables)]
         fn #on_discarded(&mut self, state: #state, event: #event) {}
         #on_end
