@@ -303,59 +303,74 @@ struct Hooks {
     report_direct: proc_macro2::TokenStream,
 }
 
+type Tokens = proc_macro2::TokenStream;
+
 fn hooks(ctx: &GenerationContext) -> Hooks {
+    if can_end(ctx) {
+        hooks_with_end(ctx)
+    } else {
+        hooks_without_end(ctx)
+    }
+}
+
+/// The diagram has no final state: every state change is reported by `on_transition`
+fn hooks_without_end(ctx: &GenerationContext) -> Hooks {
+    let region = &ctx.idents.region_enum;
+    let state_id = &ctx.idents.state_id_enum;
+    let report = |event: Tokens, log: Tokens| {
+        quote::quote! {
+            let to = self.active();
+            #log
+            self.actions.on_transition(from, to, #event);
+        }
+    };
+    let from = quote::quote! { let from = self.active(); };
+    Hooks {
+        active: quote::quote! {
+            // Id of the innermost active state, for the hooks and logging. The diagram has no
+            // final state, so there always is one.
+            fn active(&self) -> #state_id {
+                match &self.state {
+                    #region::Active(state) => state.id(),
+                    #region::Final(never) => match *never {},
+                }
+            }
+        },
+        from_event: from.clone(),
+        from_direct: from,
+        report_event: report(
+            quote::quote! { Some(id) },
+            log_event(ctx, quote::quote! { to }),
+        ),
+        report_direct: report(
+            quote::quote! { None },
+            log_direct(ctx, quote::quote! { to }),
+        ),
+    }
+}
+
+/// The diagram can end: reaching the final state is reported by `on_end` instead of
+/// `on_transition`, and an ended machine reports nothing
+fn hooks_with_end(ctx: &GenerationContext) -> Hooks {
     let region = &ctx.idents.region_enum;
     let state_id = &ctx.idents.state_id_enum;
     let event_outcome = &ctx.idents.event_outcome_enum;
-    let event = quote::quote! { Some(id) };
-    let direct = quote::quote! { None };
-    let log_event = |to| log(ctx, "{} -[{}]-> {}", quote::quote! { from, id, #to });
-    let log_direct = |to| log(ctx, "{} -[direct]-> {}", quote::quote! { from, #to });
-    if !can_end(ctx) {
-        let report = |event: &proc_macro2::TokenStream, log: proc_macro2::TokenStream| {
-            quote::quote! {
-                let to = self.active();
-                #log
-                self.actions.on_transition(from, to, #event);
-            }
-        };
-        let from = quote::quote! { let from = self.active(); };
-        return Hooks {
-            active: quote::quote! {
-                // Id of the innermost active state, for the hooks and logging. The diagram has no
-                // final state, so there always is one.
-                fn active(&self) -> #state_id {
-                    match &self.state {
-                        #region::Active(state) => state.id(),
-                        #region::Final(never) => match *never {},
-                    }
+    let report = |event: Tokens, log: fn(&GenerationContext, Tokens) -> Tokens| {
+        let log_to = log(ctx, quote::quote! { to });
+        let log_end = log(ctx, quote::quote! { "[*]" });
+        quote::quote! {
+            match self.active() {
+                Some(to) => {
+                    #log_to
+                    self.actions.on_transition(from, to, #event);
                 }
-            },
-            from_event: from.clone(),
-            from_direct: from,
-            report_event: report(&event, log_event(quote::quote! { to })),
-            report_direct: report(&direct, log_direct(quote::quote! { to })),
-        };
-    }
-    // Reaching the final state is reported by `on_end` instead of `on_transition`
-    let report =
-        |event: &proc_macro2::TokenStream,
-         log: &dyn Fn(proc_macro2::TokenStream) -> proc_macro2::TokenStream| {
-            let log_to = log(quote::quote! { to });
-            let log_end = log(quote::quote! { "[*]" });
-            quote::quote! {
-                match self.active() {
-                    Some(to) => {
-                        #log_to
-                        self.actions.on_transition(from, to, #event);
-                    }
-                    None => {
-                        #log_end
-                        self.actions.on_end(from, #event);
-                    }
+                None => {
+                    #log_end
+                    self.actions.on_end(from, #event);
                 }
             }
-        };
+        }
+    };
     Hooks {
         active: quote::quote! {
             // Id of the innermost active state, for the hooks and logging. None once ended.
@@ -378,9 +393,19 @@ fn hooks(ctx: &GenerationContext) -> Hooks {
                 break;
             };
         },
-        report_event: report(&event, &log_event),
-        report_direct: report(&direct, &log_direct),
+        report_event: report(quote::quote! { Some(id) }, log_event),
+        report_direct: report(quote::quote! { None }, log_direct),
     }
+}
+
+/// Logs a transition from `from` on the event `id` to `to`
+fn log_event(ctx: &GenerationContext, to: Tokens) -> Tokens {
+    log(ctx, "{} -[{}]-> {}", quote::quote! { from, id, #to })
+}
+
+/// Logs a direct transition from `from` to `to`
+fn log_direct(ctx: &GenerationContext, to: Tokens) -> Tokens {
+    log(ctx, "{} -[direct]-> {}", quote::quote! { from, #to })
 }
 
 /// A log statement of the machine, empty without a log level.
