@@ -47,7 +47,8 @@ From the elements given by the custom syntax the following is derived:
 ## Transition Hooks
 
 The Actions Trait has provided methods that report state changes, e.g. to count them in a metric. They
-do nothing by default, so implement only the ones you need:
+do nothing by default, so implement only the ones you need. The example counts transitions with
+OpenTelemetry, as an illustration only: phyto-fsm does not depend on it.
 
 ```rust,ignore
 impl IPlantActions for Actions {
@@ -64,7 +65,8 @@ impl IPlantActions for Actions {
 | `on_discarded(state, event)` | For each event that no transition handled: none for it in the active state, or every guard was false |
 | `on_end(from, event)` | When the machine reaches the top-level `[*]`, instead of `on_transition`. Only in diagrams that can end |
 
-- States are the innermost active states, as returned by `id()`.
+- States are the innermost active states, as returned by `id()`. The state and event ids are
+  `Copy`, `Eq` and `Hash`, so they can key a map.
 - Internal transitions call no hook. A deferred event calls one once it is processed.
 - Entering the initial state on `start` calls no hook. Direct transitions taken during `start` do.
 - After the end no hook is called. The event methods return `Discarded`.
