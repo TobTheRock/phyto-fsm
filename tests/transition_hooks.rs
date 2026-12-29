@@ -3,8 +3,9 @@
 /// Covers:
 /// - Direct transitions are reported without an event, after the entry actions
 /// - Discarded events are reported with the innermost active state
-/// - In a diagram that can end, the step into `[*]` is reported by `on_end`, and events after
-///   the end by no hook
+/// - In a diagram that can end, the step into `[*]` is reported by `on_end`, also by a direct
+///   transition, and events after the end by no hook
+/// - Internal transitions call no hook, deferred events one once processed
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -12,6 +13,20 @@ use phyto_fsm::generate_fsm;
 
 /// The calls a recorder made, shared with the test, as the machine owns the recorder
 type Log<C> = Rc<RefCell<Vec<C>>>;
+
+/// A hook call as text, for the machines whose tests only read the order of the calls
+mod text {
+    use std::fmt::Display;
+
+    pub fn transition(from: impl Display, to: impl Display, event: Option<impl Display>) -> String {
+        let event = event.map_or("direct".to_string(), |event| event.to_string());
+        format!("{from} -[{event}]-> {to}")
+    }
+
+    pub fn discarded(state: impl Display, event: impl Display) -> String {
+        format!("{state}: {event} discarded")
+    }
+}
 
 mod direct {
     use std::cell::Cell;
@@ -172,5 +187,170 @@ mod ending {
             composite_exit::CompositeExitEventOutcome::Discarded
         );
         assert_eq!(log.take(), []);
+    }
+}
+
+mod internal {
+    use super::{Log, generate_fsm, text};
+    generate_fsm!(file_path = "test/transitions/internal_transitions.puml");
+
+    use internal_transitions::{
+        IInternalTransitionsActions, IInternalTransitionsData, IInternalTransitionsEventParams,
+        InternalTransitionsEvent as Event, InternalTransitionsState as State,
+    };
+
+    struct Recorder(Log<String>);
+
+    impl IInternalTransitionsEventParams for Recorder {
+        internal_transitions::event_params! {}
+    }
+    impl IInternalTransitionsData for Recorder {
+        internal_transitions::data_types! {}
+    }
+    impl AsRef<()> for Recorder {
+        fn as_ref(&self) -> &() {
+            &()
+        }
+    }
+    impl IInternalTransitionsActions for Recorder {
+        fn handle_internal_event(&mut self, _: ()) {}
+        fn handle_self_transition_event_a(&mut self, _: &mut (), _: ()) {}
+        fn handle_self_transition_event_ba(&mut self, _: &mut (), _: &mut (), _: ()) {}
+        fn enter_state_a(&mut self, _: &mut ()) {}
+        fn enter_state_b(&mut self, _: &mut ()) {}
+        fn exit_state_a(&mut self, _: &mut ()) {}
+        fn exit_state_b(&mut self, _: &mut ()) {}
+        fn on_transition(&mut self, from: State, to: State, event: Option<Event>) {
+            self.0.borrow_mut().push(text::transition(from, to, event));
+        }
+        fn on_discarded(&mut self, state: State, event: Event) {
+            self.0.borrow_mut().push(text::discarded(state, event));
+        }
+    }
+
+    #[test]
+    fn internal_transitions_call_no_hook() {
+        let log = Log::default();
+        let mut fsm = internal_transitions::start_default(Recorder(log.clone()));
+
+        fsm.internal_event(());
+        fsm.self_transition_event(());
+        fsm.go_to_b(());
+        fsm.internal_event(());
+        fsm.go_to_b(());
+
+        assert_eq!(
+            log.take(),
+            [
+                "StateA -[SelfTransitionEvent]-> StateA",
+                "StateA -[GoToB]-> StateB::StateBA",
+                "StateB::StateBA: GoToB discarded",
+            ]
+        );
+    }
+}
+
+mod deferred {
+    use super::{Log, generate_fsm, text};
+    generate_fsm!(file_path = "test/deferred_events/deferred.puml");
+
+    use deferred_events::{
+        DeferredEventsEvent as Event, DeferredEventsState as State, IDeferredEventsActions,
+        IDeferredEventsData, IDeferredEventsEventParams,
+    };
+
+    struct Recorder(Log<String>);
+
+    impl IDeferredEventsEventParams for Recorder {
+        deferred_events::event_params! {}
+    }
+    impl IDeferredEventsData for Recorder {
+        deferred_events::data_types! {}
+    }
+    impl AsRef<()> for Recorder {
+        fn as_ref(&self) -> &() {
+            &()
+        }
+    }
+    impl IDeferredEventsActions for Recorder {
+        fn enter_state_a(&mut self, _: &mut ()) {}
+        fn enter_state_b(&mut self, _: &mut ()) {}
+        fn enter_state_c(&mut self, _: &mut ()) {}
+        fn enter_state_d(&mut self, _: &mut ()) {}
+        fn enter_state_f(&mut self, _: &mut (), _: &mut ()) {}
+        fn on_transition(&mut self, from: State, to: State, event: Option<Event>) {
+            self.0.borrow_mut().push(text::transition(from, to, event));
+        }
+        fn on_discarded(&mut self, state: State, event: Event) {
+            self.0.borrow_mut().push(text::discarded(state, event));
+        }
+    }
+
+    #[test]
+    fn deferred_event_calls_a_hook_once_processed() {
+        let log = Log::default();
+        let mut fsm = deferred_events::start_default(Recorder(log.clone()));
+
+        fsm.go_to_a(());
+        fsm.go_to_c(());
+        assert_eq!(log.take(), ["StateA -[GoToC]-> StateC"]);
+
+        fsm.go_to_b_from_c(());
+        assert_eq!(
+            log.take(),
+            ["StateC -[GoToBFromC]-> StateB", "StateB -[GoToA]-> StateA",]
+        );
+    }
+}
+
+mod direct_end {
+    use super::{Log, generate_fsm, text};
+    generate_fsm!(file_path = "test/exit_states/completion_exit.puml");
+
+    use completion_exit::{
+        CompletionExitEvent as Event, CompletionExitState as State, ICompletionExitActions,
+        ICompletionExitData, ICompletionExitEventParams,
+    };
+
+    struct Recorder(Log<String>);
+
+    impl ICompletionExitEventParams for Recorder {
+        completion_exit::event_params! {}
+    }
+    impl ICompletionExitData for Recorder {
+        completion_exit::data_types! {}
+    }
+    impl AsRef<()> for Recorder {
+        fn as_ref(&self) -> &() {
+            &()
+        }
+    }
+    impl ICompletionExitActions for Recorder {
+        fn cleanup(&mut self, _: &mut ()) {}
+        fn on_transition(&mut self, from: State, to: State, event: Option<Event>) {
+            self.0.borrow_mut().push(text::transition(from, to, event));
+        }
+        fn on_discarded(&mut self, state: State, event: Event) {
+            self.0.borrow_mut().push(text::discarded(state, event));
+        }
+        fn on_end(&mut self, from: State, event: Option<Event>) {
+            self.0
+                .borrow_mut()
+                .push(text::transition(from, "[*]", event));
+        }
+    }
+
+    #[test]
+    fn direct_transition_into_the_end_calls_on_end() {
+        let log = Log::default();
+        let mut fsm = completion_exit::start_default(Recorder(log.clone()));
+
+        fsm.finish(());
+        fsm.finish(());
+
+        assert_eq!(
+            log.take(),
+            ["Active -[Finish]-> Done", "Done -[direct]-> [*]"]
+        );
     }
 }
