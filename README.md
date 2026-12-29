@@ -40,6 +40,7 @@ This way the design of the FSM is easy to grasp first hand and documentation and
 | Deferred events | Events deferred in one state are re-evaluated after transitioning to another state | [deferred_events.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/deferred_events.rs) |
 | Transition logging | Optional runtime logging via [log](https://docs.rs/log/latest/log/) crate | [four_seasons.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/four_seasons/main.rs) |
 | Async actions | All actions and guards `async`, safe to drop an event's future at any `.await` | [async_actions](https://github.com/TobTheRock/phytofsm/blob/main/tests/async_actions/main.rs) [async_door.rs](https://github.com/TobTheRock/phytofsm/blob/main/examples/async_door.rs) |
+| Persistence | Resume a machine in saved states, serde derives with `serde = true` | [resume.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/resume.rs) [persistent_garden.rs](https://github.com/TobTheRock/phytofsm/blob/main/examples/persistent_garden.rs) |
 | Custom naming templates | Override default naming patterns for generated types | [custom_naming.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/custom_naming.rs) |
 
 ### Missing Features
