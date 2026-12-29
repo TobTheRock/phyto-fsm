@@ -39,6 +39,7 @@ This way the design of the FSM is easy to grasp first hand and documentation and
 | Exit / final states | `--> [*]` ends the FSM (top level) or completes a composite region (substate), with optional guarded completion targets | [exit_states.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/exit_states.rs) [substate_exit.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/substate_exit.rs) [guarded_completion.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/guarded_completion.rs) |
 | Deferred events | Events deferred in one state are re-evaluated after transitioning to another state | [deferred_events.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/deferred_events.rs) |
 | Transition logging | Optional runtime logging via [log](https://docs.rs/log/latest/log/) crate | [four_seasons.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/four_seasons/main.rs) |
+| Transition hooks | Provided methods `on_transition`, `on_discarded` and `on_end` report each state change, e.g. for metrics | [transition_hooks.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/transition_hooks.rs) |
 | Async actions | All actions and guards `async`, safe to drop an event's future at any `.await` | [async_actions](https://github.com/TobTheRock/phytofsm/blob/main/tests/async_actions/main.rs) [async_door.rs](https://github.com/TobTheRock/phytofsm/blob/main/examples/async_door.rs) |
 | Custom naming templates | Override default naming patterns for generated types | [custom_naming.rs](https://github.com/TobTheRock/phytofsm/blob/main/tests/custom_naming.rs) |
 
@@ -55,8 +56,8 @@ This way the design of the FSM is easy to grasp first hand and documentation and
   submachines, deferred events, enter/exit actions
 - [State data](https://github.com/TobTheRock/phytofsm/blob/main/docs/state-data.md): typed data per state and the shared context
 - [Async actions](https://github.com/TobTheRock/phytofsm/blob/main/docs/async.md): `async_actions = true`
-- [Generated code](https://github.com/TobTheRock/phytofsm/blob/main/docs/generated-code.md): generated types and their names, module visibility (`vis`),
-  custom naming templates, debugging the macro
+- [Generated code](https://github.com/TobTheRock/phytofsm/blob/main/docs/generated-code.md): generated types and their names, transition hooks, module
+  visibility (`vis`), custom naming templates, debugging the macro
 
 ## Example
 
