@@ -421,6 +421,7 @@ impl<A: IDoorActions> DoorInner<A> {
                 DoorEventOutcome::Discarded
             }
             DoorTransitionOutcome::Internal => {
+                debug!("Door: {} -[{}]-> {}", from, id, from);
                 self.actions.on_transition(from, from, Some(id));
                 DoorEventOutcome::Handled
             }

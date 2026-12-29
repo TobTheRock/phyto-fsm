@@ -143,6 +143,8 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         report_event,
         report_direct,
     } = hooks(ctx);
+    // An internal transition stays in `from`
+    let log_internal = log_event(ctx, quote::quote! { from });
     let log_deferral = log(ctx, "deferring event {}", quote::quote! { event.id() });
 
     quote::quote! {
@@ -241,6 +243,7 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
                         #event_outcome::Discarded
                     }
                     #outcome::Internal => {
+                        #log_internal
                         self.actions.on_transition(from, from, Some(id));
                         #event_outcome::Handled
                     }

@@ -890,6 +890,7 @@ where
                 PlantFsmEventOutcome::Discarded
             }
             PlantFsmTransitionOutcome::Internal => {
+                debug!("PlantFsm: {} -[{}]-> {}", from, id, from);
                 self.actions.on_transition(from, from, Some(id));
                 PlantFsmEventOutcome::Handled
             }
