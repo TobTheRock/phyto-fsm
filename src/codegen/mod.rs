@@ -221,7 +221,7 @@ mod tests {
             let error =
                 super::generate(fsm_with_action(action, ends), Options::default()).unwrap_err();
             assert!(
-                matches!(error, crate::error::Error::GeneratedNameClash { .. }),
+                matches!(error, crate::error::Error::HookNameClash { .. }),
                 "{action}: {error:?}"
             );
         }

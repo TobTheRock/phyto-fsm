@@ -186,9 +186,13 @@ pub fn check_hook_names(ctx: &GenerationContext) -> crate::error::Result<()> {
         .into_iter()
         .chain(can_end(ctx).then_some("on_end"));
     for hook in hooks {
-        if ctx.methods.iter().any(|method| method.name.ident() == hook) {
-            return Err(crate::error::Error::GeneratedNameClash {
-                name: hook.to_string(),
+        if let Some(method) = ctx
+            .methods
+            .iter()
+            .find(|method| method.name.ident() == hook)
+        {
+            return Err(crate::error::Error::HookNameClash {
+                name: method.name.0.clone(),
             });
         }
     }
