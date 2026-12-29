@@ -1,13 +1,4 @@
 use crate::codegen::{GenerationContext, extract, tree};
-use crate::fsm::Transition;
-
-/// Whether the diagram has a top-level final state. The builder moves the final states of
-/// substates onto their composite's completion transitions, so every final state left is one.
-pub fn can_end(ctx: &GenerationContext) -> bool {
-    ctx.fsm
-        .transitions()
-        .any(|transition| matches!(transition, Transition::Final { .. }))
-}
 
 pub fn generate_fsm(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let machine = generate_machine(ctx);
@@ -41,7 +32,7 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         initial.key()
     );
 
-    let state_of = if can_end(ctx) {
+    let state_of = if extract::can_end(ctx.fsm) {
         quote::quote! {
             #[doc = "Returns the active states with their data. If the FSM has ended None is returned."]
             pub fn state_of<A: #action>(fsm: &#fsm<A>) -> Option<&#states_enum<A>> {
@@ -140,7 +131,7 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let initial_state = tree::built(ctx, &initial, quote::quote! { initial });
     // Without a final state, `Final` holds an uninhabited type: it can't be built, and a match
     // on the region needs no value for it.
-    let final_variant = if can_end(ctx) {
+    let final_variant = if extract::can_end(ctx.fsm) {
         quote::quote! { Final }
     } else {
         quote::quote! { Final(std::convert::Infallible) }
@@ -309,7 +300,7 @@ struct Hooks {
 type Tokens = proc_macro2::TokenStream;
 
 fn hooks(ctx: &GenerationContext) -> Hooks {
-    if can_end(ctx) {
+    if extract::can_end(ctx.fsm) {
         hooks_with_end(ctx)
     } else {
         hooks_without_end(ctx)

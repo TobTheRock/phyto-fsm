@@ -1,4 +1,3 @@
-use super::fsm::can_end;
 use crate::codegen::signatures::{Method, MethodKind};
 use crate::codegen::{GenerationContext, extract, tree};
 
@@ -189,7 +188,7 @@ pub fn check_hook_names(ctx: &GenerationContext) -> crate::error::Result<()> {
     let [on_transition, on_discarded, on_end] = HOOKS;
     let hooks = [on_transition, on_discarded]
         .into_iter()
-        .chain(can_end(ctx).then_some(on_end));
+        .chain(extract::can_end(ctx.fsm).then_some(on_end));
     for hook in hooks {
         if let Some(method) = ctx
             .methods
@@ -220,7 +219,7 @@ fn generate_hooks(ctx: &GenerationContext) -> proc_macro2::TokenStream {
          active states, equal for an internal transition. `event` is `None` for a direct \
          transition. Does nothing by default.{dropped}"
     );
-    let after_end = if can_end(ctx) {
+    let after_end = if extract::can_end(ctx.fsm) {
         " Not called after the machine ended."
     } else {
         ""
@@ -229,7 +228,7 @@ fn generate_hooks(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         "Hook called for each discarded event: no transition for it in the active state, or every \
          guard was false. `state` is the innermost active state.{after_end} Does nothing by default."
     );
-    let on_end = can_end(ctx).then(|| {
+    let on_end = extract::can_end(ctx.fsm).then(|| {
         quote::quote! {
             #[doc = "Hook called when the machine ends, once the exit actions ran, instead of \
                      `on_transition`. `from` is the innermost state left. Does nothing by default."]
