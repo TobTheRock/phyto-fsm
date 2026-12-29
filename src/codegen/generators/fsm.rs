@@ -1,13 +1,4 @@
 use crate::codegen::{GenerationContext, extract, tree};
-use crate::fsm::Transition;
-
-/// Whether the diagram has a top-level final state. The builder moves the final states of
-/// substates onto their composite's completion transitions, so every final state left is one.
-fn can_end(ctx: &GenerationContext) -> bool {
-    ctx.fsm
-        .transitions()
-        .any(|transition| matches!(transition, Transition::Final { .. }))
-}
 
 pub fn generate_fsm(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let machine = generate_machine(ctx);
@@ -41,7 +32,7 @@ fn generate_machine(ctx: &GenerationContext) -> proc_macro2::TokenStream {
         initial.key()
     );
 
-    let state_of = if can_end(ctx) {
+    let state_of = if extract::can_end(ctx.fsm) {
         quote::quote! {
             #[doc = "Returns the active states with their data. If the FSM has ended None is returned."]
             pub fn state_of<A: #action>(fsm: &#fsm<A>) -> Option<&#states_enum<A>> {
@@ -140,19 +131,21 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
     let initial_state = tree::built(ctx, &initial, quote::quote! { initial });
     // Without a final state, `Final` holds an uninhabited type: it can't be built, and a match
     // on the region needs no value for it.
-    let final_variant = if can_end(ctx) {
+    let final_variant = if extract::can_end(ctx.fsm) {
         quote::quote! { Final }
     } else {
         quote::quote! { Final(std::convert::Infallible) }
     };
-    let Logging {
-        current,
-        capture_event,
-        log_event,
-        capture_direct,
-        log_direct,
-        log_deferral,
-    } = logging(ctx);
+    let Hooks {
+        active,
+        from_event,
+        from_direct,
+        report_event,
+        report_direct,
+    } = hooks(ctx);
+    // An internal transition stays in `from`
+    let log_internal = log_event(ctx, quote::quote! { from });
+    let log_deferral = log(ctx, "deferring event {}", quote::quote! { event.id() });
 
     quote::quote! {
         // An entry of the event queue. The completion is kept apart from the diagram's events, so
@@ -242,15 +235,23 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
                 let Some(event) = self.try_defer_event(event) else {
                     return #event_outcome::Deferred;
                 };
-                #capture_event
-                let outcome = self.transition(event) #awaited;
-                if outcome == #outcome::Changed || outcome == #outcome::Ended {
-                    #log_event
-                    self.complete() #awaited;
-                }
-                match outcome {
-                    #outcome::Unhandled => #event_outcome::Discarded,
-                    _ => #event_outcome::Handled,
+                #from_event
+                let id = event.id();
+                match self.transition(event) #awaited {
+                    #outcome::Unhandled => {
+                        self.actions.on_discarded(from, id);
+                        #event_outcome::Discarded
+                    }
+                    #outcome::Internal => {
+                        #log_internal
+                        self.actions.on_transition(from, from, Some(id));
+                        #event_outcome::Handled
+                    }
+                    #outcome::Changed | #outcome::Ended => {
+                        #report_event
+                        self.complete() #awaited;
+                        #event_outcome::Handled
+                    }
                 }
             }
 
@@ -273,58 +274,149 @@ fn generate_internals(ctx: &GenerationContext) -> proc_macro2::TokenStream {
             // the active state, one after another. The completion is removed once none is taken.
             #asyncness fn complete(&mut self) {
                 while matches!(self.events.front(), Some(#queued::Completion)) {
-                    #capture_direct
+                    #from_direct
                     if self.direct_transition() #awaited {
-                        #log_direct
+                        #report_direct
                     } else {
                         self.events.pop_front();
                     }
                 }
             }
 
-            #current
+            #active
         }
     }
 }
 
-/// Logging of transitions, empty without a log level.
-#[derive(Default)]
-struct Logging {
-    current: proc_macro2::TokenStream,
-    capture_event: proc_macro2::TokenStream,
-    log_event: proc_macro2::TokenStream,
-    capture_direct: proc_macro2::TokenStream,
-    log_direct: proc_macro2::TokenStream,
-    log_deferral: proc_macro2::TokenStream,
+/// The calls of the hooks, with the logging of transitions.
+struct Hooks {
+    // `fn active`, the id of the innermost active state
+    active: proc_macro2::TokenStream,
+    // `from`, the innermost active state before an event or a direct transition
+    from_event: proc_macro2::TokenStream,
+    from_direct: proc_macro2::TokenStream,
+    // reports a state change from `from`
+    report_event: proc_macro2::TokenStream,
+    report_direct: proc_macro2::TokenStream,
 }
 
-fn logging(ctx: &GenerationContext) -> Logging {
-    let Some(level) = ctx.log_level else {
-        return Logging::default();
-    };
-    let level = log_level_token(level);
+type Tokens = proc_macro2::TokenStream;
+
+fn hooks(ctx: &GenerationContext) -> Hooks {
+    if extract::can_end(ctx.fsm) {
+        hooks_with_end(ctx)
+    } else {
+        hooks_without_end(ctx)
+    }
+}
+
+/// The diagram has no final state: every state change is reported by `on_transition`
+fn hooks_without_end(ctx: &GenerationContext) -> Hooks {
     let region = &ctx.idents.region_enum;
-    let name = ctx.fsm.name();
-    let log_event = format!("{name}: {{}} -[{{}}]-> {{}}");
-    let log_direct = format!("{name}: {{}} -[direct]-> {{}}");
-    let log_deferral = format!("{name}: deferring event {{}}");
-    Logging {
-        current: quote::quote! {
-            // Name of the active state for logging
-            fn current(&self) -> String {
+    let state_id = &ctx.idents.state_id_enum;
+    let report = |event: Tokens, log: Tokens| {
+        quote::quote! {
+            let to = self.active();
+            #log
+            self.actions.on_transition(from, to, #event);
+        }
+    };
+    let from = quote::quote! { let from = self.active(); };
+    Hooks {
+        active: quote::quote! {
+            // Id of the innermost active state, for the hooks and logging. The diagram has no
+            // final state, so there always is one.
+            fn active(&self) -> #state_id {
                 match &self.state {
-                    #region::Active(state) => state.id().to_string(),
-                    // matches the unit and the uninhabited `Final` alike
-                    #region::Final { .. } => "[*]".to_string(),
+                    #region::Active(state) => state.id(),
+                    #region::Final(never) => match *never {},
                 }
             }
         },
-        capture_event: quote::quote! { let (from, event_name) = (self.current(), event.to_string()); },
-        log_event: quote::quote! { ::log::log!(#level, #log_event, from, event_name, self.current()); },
-        capture_direct: quote::quote! { let from = self.current(); },
-        log_direct: quote::quote! { ::log::log!(#level, #log_direct, from, self.current()); },
-        log_deferral: quote::quote! { ::log::log!(#level, #log_deferral, event); },
+        from_event: from.clone(),
+        from_direct: from,
+        report_event: report(
+            quote::quote! { Some(id) },
+            log_event(ctx, quote::quote! { to }),
+        ),
+        report_direct: report(
+            quote::quote! { None },
+            log_direct(ctx, quote::quote! { to }),
+        ),
     }
+}
+
+/// The diagram can end: reaching the final state is reported by `on_end` instead of
+/// `on_transition`, and an ended machine reports nothing
+fn hooks_with_end(ctx: &GenerationContext) -> Hooks {
+    let region = &ctx.idents.region_enum;
+    let state_id = &ctx.idents.state_id_enum;
+    let event_outcome = &ctx.idents.event_outcome_enum;
+    let report = |event: Tokens, log: fn(&GenerationContext, Tokens) -> Tokens| {
+        let log_to = log(ctx, quote::quote! { to });
+        let log_end = log(ctx, quote::quote! { "[*]" });
+        quote::quote! {
+            match self.active() {
+                Some(to) => {
+                    #log_to
+                    self.actions.on_transition(from, to, #event);
+                }
+                None => {
+                    #log_end
+                    self.actions.on_end(from, #event);
+                }
+            }
+        }
+    };
+    Hooks {
+        active: quote::quote! {
+            // Id of the innermost active state, for the hooks and logging. None once ended.
+            fn active(&self) -> Option<#state_id> {
+                match &self.state {
+                    #region::Active(state) => Some(state.id()),
+                    #region::Final => None,
+                }
+            }
+        },
+        from_event: quote::quote! {
+            // An ended machine handles no event, and no hook reports it
+            let Some(from) = self.active() else {
+                return #event_outcome::Discarded;
+            };
+        },
+        from_direct: quote::quote! {
+            let Some(from) = self.active() else {
+                self.events.pop_front();
+                break;
+            };
+        },
+        report_event: report(quote::quote! { Some(id) }, log_event),
+        report_direct: report(quote::quote! { None }, log_direct),
+    }
+}
+
+/// Logs a transition from `from` on the event `id` to `to`
+fn log_event(ctx: &GenerationContext, to: Tokens) -> Tokens {
+    log(ctx, "{} -[{}]-> {}", quote::quote! { from, id, #to })
+}
+
+/// Logs a direct transition from `from` to `to`
+fn log_direct(ctx: &GenerationContext, to: Tokens) -> Tokens {
+    log(ctx, "{} -[direct]-> {}", quote::quote! { from, #to })
+}
+
+/// A log statement of the machine, empty without a log level.
+fn log(
+    ctx: &GenerationContext,
+    format: &str,
+    args: proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    let Some(level) = ctx.log_level else {
+        return quote::quote! {};
+    };
+    let level = log_level_token(level);
+    let format = format!("{}: {format}", ctx.fsm.name());
+    quote::quote! { ::log::log!(#level, #format, #args); }
 }
 
 pub fn log_level_token(level: log::Level) -> proc_macro2::TokenStream {

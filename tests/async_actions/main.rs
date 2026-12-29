@@ -13,7 +13,9 @@ generate_fsm!(
     async_actions = true
 );
 
-use door::{Door, DoorEventOutcome, DoorState, DoorStates, IDoorActions, IDoorData, Open};
+use door::{
+    Door, DoorEvent, DoorEventOutcome, DoorState, DoorStates, IDoorActions, IDoorData, Open,
+};
 
 // Drives a future on the current thread. Busy polls, which is fine for tests.
 fn block_on<F: Future>(future: F) -> F::Output {
@@ -40,10 +42,17 @@ async fn yield_now() {
     .await
 }
 
-// Records the actions it runs, readable via `door::context`; guards return the configured values
+// What a recorder recorded, readable via `door::context`
+#[derive(Default)]
+struct Log {
+    calls: Vec<&'static str>,
+    hooks: Vec<String>,
+}
+
+// Records the actions it runs and the hook calls; guards return the configured values
 #[derive(Default)]
 struct Recorder {
-    calls: Vec<&'static str>,
+    log: Log,
     unlocked: bool,
     stopped: Arc<AtomicBool>,
 }
@@ -54,35 +63,35 @@ impl door::IDoorEventParams for Recorder {
 
 impl IDoorData for Recorder {
     door::data_types! {
-        type Context = Vec<&'static str>;
+        type Context = Log;
         type OpenData = u32; // number of timer starts
     }
 }
 
-impl AsRef<Vec<&'static str>> for Recorder {
-    fn as_ref(&self) -> &Vec<&'static str> {
-        &self.calls
+impl AsRef<Log> for Recorder {
+    fn as_ref(&self) -> &Log {
+        &self.log
     }
 }
 
 impl IDoorActions for Recorder {
     async fn engage_lock(&mut self, _: &mut (), _: ()) {
         yield_now().await;
-        self.calls.push("engage_lock");
+        self.log.calls.push("engage_lock");
     }
     async fn swing_open(&mut self, _: &mut (), _: ()) -> u32 {
         yield_now().await;
-        self.calls.push("swing_open");
+        self.log.calls.push("swing_open");
         0
     }
     async fn start_timer(&mut self, started: &mut u32) {
         yield_now().await;
         *started += 1;
-        self.calls.push("start_timer");
+        self.log.calls.push("start_timer");
     }
     async fn stop_timer(&mut self, _: &mut u32) {
         yield_now().await;
-        self.calls.push("stop_timer");
+        self.log.calls.push("stop_timer");
     }
     async fn is_unlocked(&self, _: &(), _: &()) -> bool {
         yield_now().await;
@@ -91,6 +100,13 @@ impl IDoorActions for Recorder {
     async fn has_stopped(&self, _: &u32, _: &()) -> bool {
         yield_now().await;
         self.stopped.load(Ordering::Relaxed)
+    }
+    fn on_transition(&mut self, from: DoorState, to: DoorState, event: Option<DoorEvent>) {
+        let event = event.map_or("direct".to_string(), |event| event.to_string());
+        self.log.hooks.push(format!("{from} -[{event}]-> {to}"));
+    }
+    fn on_discarded(&mut self, state: DoorState, event: DoorEvent) {
+        self.log.hooks.push(format!("{state}: {event} discarded"));
     }
 }
 
@@ -113,7 +129,11 @@ fn id(fsm: &Door<Recorder>) -> DoorState {
 }
 
 fn calls(fsm: &Door<Recorder>) -> &[&'static str] {
-    door::context(fsm)
+    &door::context(fsm).calls
+}
+
+fn hooks(fsm: &Door<Recorder>) -> &[String] {
+    &door::context(fsm).hooks
 }
 
 #[test]
@@ -222,6 +242,46 @@ fn direct_transition_runs_on_the_next_event_after_a_dropped_future() {
     block_on(fsm.push(()));
 
     assert_eq!(id(&fsm), DoorState::OpenResting);
+}
+
+#[test]
+fn hooks_are_called_from_the_async_event_loop() {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut fsm = started_with(false, stopped.clone());
+    block_on(fsm.lock(()));
+    block_on(fsm.push(()));
+    block_on(fsm.pull(()));
+    // Locked, so the push is discarded, and a closed door has no pull
+    assert_eq!(
+        hooks(&fsm),
+        [
+            "Closed -[Lock]-> Closed",
+            "Closed: Push discarded",
+            "Closed: Pull discarded"
+        ]
+    );
+
+    stopped.store(true, Ordering::Relaxed);
+    let mut fsm = started_with(true, stopped);
+    block_on(fsm.push(()));
+
+    assert_eq!(
+        hooks(&fsm),
+        [
+            "Closed -[Push]-> Open::Swinging",
+            "Open::Swinging -[direct]-> Open::Resting",
+        ]
+    );
+}
+
+#[test]
+fn transition_hook_is_skipped_when_the_future_is_dropped_after_the_commit() {
+    let mut fsm = started(true, false);
+    // dropped in `start_timer`, after the commit
+    push_dropped_after(&mut fsm, 3);
+
+    assert_eq!(id(&fsm), DoorState::OpenSwinging);
+    assert!(hooks(&fsm).is_empty());
 }
 
 #[test]

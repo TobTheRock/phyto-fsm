@@ -121,6 +121,7 @@ pub fn generate_action_trait(ctx: &GenerationContext) -> proc_macro2::TokenStrea
         .methods
         .iter()
         .map(|method| generate_method(method, &asyncness));
+    let hooks = generate_hooks(ctx);
 
     let event_params_trait = &ctx.idents.event_params_trait;
     let data_trait = &ctx.idents.data_trait;
@@ -172,7 +173,77 @@ pub fn generate_action_trait(ctx: &GenerationContext) -> proc_macro2::TokenStrea
             #event_params_trait + #data_trait + AsRef<<Self as #data_trait>::Context>
         {
             #(#methods)*
+
+            #hooks
         }
+    }
+}
+
+/// The provided methods of the actions trait: `on_transition`, `on_discarded`, and `on_end` for
+/// diagrams that can end
+const HOOKS: [&str; 3] = ["on_transition", "on_discarded", "on_end"];
+
+/// Rejects actions and guards named like a hook, as their methods would clash.
+pub fn check_hook_names(ctx: &GenerationContext) -> crate::error::Result<()> {
+    let [on_transition, on_discarded, on_end] = HOOKS;
+    let hooks = [on_transition, on_discarded]
+        .into_iter()
+        .chain(extract::can_end(ctx.fsm).then_some(on_end));
+    for hook in hooks {
+        if let Some(method) = ctx
+            .methods
+            .iter()
+            .find(|method| method.name.ident() == hook)
+        {
+            return Err(crate::error::Error::HookNameClash {
+                name: method.name.0.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Provided methods called on state changes, e.g. to count them. Synchronous with async actions
+/// too, so a dropped event future can skip them but never stop one halfway.
+fn generate_hooks(ctx: &GenerationContext) -> proc_macro2::TokenStream {
+    let state = &ctx.idents.state_id_enum;
+    let event = &ctx.idents.event_id_enum;
+    let [on_transition, on_discarded, on_end] = HOOKS.map(|hook| quote::format_ident!("{hook}"));
+    let dropped = if ctx.asyncness.is_async() {
+        "\n\nIf an event's future is dropped before the actions finished, the call is skipped."
+    } else {
+        ""
+    };
+    let transition_doc = format!(
+        "Hook called after each transition, once its actions ran. `from` and `to` are the innermost \
+         active states, equal for an internal transition. `event` is `None` for a direct \
+         transition. Does nothing by default.{dropped}"
+    );
+    let after_end = if extract::can_end(ctx.fsm) {
+        " Not called after the machine ended."
+    } else {
+        ""
+    };
+    let discarded_doc = format!(
+        "Hook called for each discarded event: no transition for it in the active state, or every \
+         guard was false. `state` is the innermost active state.{after_end} Does nothing by default."
+    );
+    let on_end = extract::can_end(ctx.fsm).then(|| {
+        quote::quote! {
+            #[doc = "Hook called when the machine ends, once the exit actions ran, instead of \
+                     `on_transition`. `from` is the innermost state left. Does nothing by default."]
+            #[allow(unused_variables)]
+            fn #on_end(&mut self, from: #state, event: Option<#event>) {}
+        }
+    });
+    quote::quote! {
+        #[doc = #transition_doc]
+        #[allow(unused_variables)]
+        fn #on_transition(&mut self, from: #state, to: #state, event: Option<#event>) {}
+        #[doc = #discarded_doc]
+        #[allow(unused_variables)]
+        fn #on_discarded(&mut self, state: #state, event: #event) {}
+        #on_end
     }
 }
 

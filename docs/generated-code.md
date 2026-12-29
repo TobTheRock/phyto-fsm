@@ -21,6 +21,7 @@ The following is generated:
 | **Data Trait** | `I{DiagramName}Data` | Shared `Context` and one data type per state |
 | **Actions Trait** | `I{DiagramName}Actions` | Trait defining action methods, requires the other two traits and `AsRef<Context>` |
 | **State ID Enum** | `{DiagramName}State` | Id of the innermost active state, returned by `{DiagramName}States::id()` |
+| **Event ID Enum** | `{DiagramName}Event` | Id of an event without its parameters, passed to the hooks |
 | **Event Outcome Enum** | `{DiagramName}EventOutcome` | Returned by every event method: `Handled`, `Deferred` or `Discarded` |
 | **States Enum** | `{DiagramName}States` | Active states with their data, returned by `state_of(&fsm)` |
 | **Substates Enum** | `{QualifiedState}States` | Substates of a composite state with their data |
@@ -43,6 +44,35 @@ From the elements given by the custom syntax the following is derived:
 | **State** | Variant of the (sub)states enum | UpperCamelCase of the state name |
 | **State** | State name | Preserved as written in PlantUML |
 
+## Transition Hooks
+
+The Actions Trait has provided methods that report state changes, e.g. to count them in a metric. They
+do nothing by default, so implement only the ones you need. The example counts transitions with
+OpenTelemetry, as an illustration only: phyto-fsm does not depend on it.
+
+```rust,ignore
+impl IPlantActions for Actions {
+    // ... the actions of the diagram
+    fn on_transition(&mut self, from: PlantState, to: PlantState, event: Option<PlantEvent>) {
+        self.metrics.transitions.add(1, &[KeyValue::new("to", to.to_string())]);
+    }
+}
+```
+
+| Hook | Called |
+|------|--------|
+| `on_transition(from, to, event)` | After each transition, once its actions ran. `from` equals `to` for an internal transition. `event` is `None` for a direct transition |
+| `on_discarded(state, event)` | For each event that no transition handled: none for it in the active state, or every guard was false |
+| `on_end(from, event)` | When the machine reaches the top-level `[*]`, instead of `on_transition`. Only in diagrams that can end |
+
+- States are the innermost active states, as returned by `id()`. The state and event ids are
+  `Copy`, `Eq` and `Hash`, so they can key a map.
+- A deferred event calls a hook once it is processed.
+- Entering the initial state on `start` calls no hook. Direct transitions taken during `start` do.
+- After the end no hook is called. The event methods return `Discarded`.
+- The hooks are synchronous, also with `async_actions`. See [Async Actions](async.md) for a dropped future.
+- An action or guard named like a hook is rejected at compile time.
+
 ## Module Visibility
 
 The generated module is private to the module that calls `generate_fsm!`. The `vis` option makes it visible
@@ -59,6 +89,7 @@ The macros `data_types!` and `event_params!` stay usable only in the crate that 
 The default naming patterns for the publicly exposed generated types can be customized by providing a naming template file via the `naming` option.
 The template file uses `{name}` (UpperCamelCase) as placeholder. The `module` value is automatically converted to snake_case.
 See the [default template](../src/codegen/default_naming.tmpl) for the format and [custom_naming](../tests/custom_naming.rs) for a usage example.
+Every key is required. Templates written before the hooks need the key `event_id_enum`, e.g. `event_id_enum = {name}Event`.
 
 Note: Event, action, and state element names are not affected by the naming template — they always use the names as written in the PlantUML diagram.
 

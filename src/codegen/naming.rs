@@ -11,6 +11,7 @@ const REQUIRED_KEYS: &[&str] = &[
     "data_trait",
     "action_trait",
     "state_id_enum",
+    "event_id_enum",
     "states_enum",
     "event_outcome_enum",
 ];
@@ -39,6 +40,7 @@ pub struct RenderedNames {
     pub data_trait: String,
     pub action_trait: String,
     pub state_id_enum: String,
+    pub event_id_enum: String,
     pub states_enum: String,
     pub event_outcome_enum: String,
 }
@@ -116,6 +118,7 @@ impl NamingTemplate<'_> {
             data_trait: render_value("data_trait"),
             action_trait: render_value("action_trait"),
             state_id_enum: render_value("state_id_enum"),
+            event_id_enum: render_value("event_id_enum"),
             states_enum: render_value("states_enum"),
             event_outcome_enum: render_value("event_outcome_enum"),
         }
@@ -147,6 +150,7 @@ event_params_trait = I{name}EventParams
 data_trait = I{name}Data
 action_trait = I{name}Actions
 state_id_enum = {name}StateId
+event_id_enum = {name}EventId
 states_enum = {name}States
 event_outcome_enum = {name}EventOutcome";
         let template = NamingTemplate { content: bad };
@@ -163,6 +167,7 @@ event_params_trait = I{name}EventParams
 data_trait = I{name}Data
 action_trait = I{name}Actions
 state_id_enum = {name}StateId
+event_id_enum = {name}EventId
 states_enum = {name}States
 event_outcome_enum = {name}EventOutcome
 bogus_key = Something";
@@ -181,6 +186,7 @@ module = {name}
 data_trait = I{name}Data
 action_trait = I{name}Actions
 state_id_enum = {name}StateId
+event_id_enum = {name}EventId
 states_enum = {name}States
 event_outcome_enum = {name}EventOutcome
 ";
@@ -201,6 +207,7 @@ event_outcome_enum = {name}EventOutcome
         assert_eq!(names.data_trait, "IMyFsmData");
         assert_eq!(names.states_enum, "MyFsmStates");
         assert_eq!(names.event_outcome_enum, "MyFsmEventOutcome");
+        assert_eq!(names.event_id_enum, "MyFsmEvent");
     }
 
     #[test]
@@ -212,6 +219,7 @@ event_params_trait = I{name}EventParams
 data_trait = I{name}Data
 action_trait = I{name}Actions
 state_id_enum = {name}StateId
+event_id_enum = {name}EventId
 states_enum = {name}States
 event_outcome_enum = {name}EventOutcome";
         let template = NamingTemplate { content: repeated };

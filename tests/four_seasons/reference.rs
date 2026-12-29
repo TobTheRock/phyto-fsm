@@ -174,6 +174,22 @@ pub trait IPlantFsmActions:
         winter_data: &Self::WinterData,
         winter_freezing_data: &Self::WinterFreezingData,
     ) -> bool;
+
+    /// Hook called after each transition, once its actions ran. `from` and `to` are the innermost
+    /// active states, equal for an internal transition. `event` is `None` for a direct transition.
+    /// Does nothing by default.
+    #[allow(unused_variables)]
+    fn on_transition(
+        &mut self,
+        from: PlantFsmState,
+        to: PlantFsmState,
+        event: Option<PlantFsmEvent>,
+    ) {
+    }
+    /// Hook called for each discarded event: no transition for it in the active state, or every
+    /// guard was false. `state` is the innermost active state. Does nothing by default.
+    #[allow(unused_variables)]
+    fn on_discarded(&mut self, state: PlantFsmState, event: PlantFsmEvent) {}
 }
 
 type NoEventData = ();
@@ -189,7 +205,7 @@ pub enum PlantFsmEventOutcome {
     /// machine has ended
     Discarded,
 }
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum PlantFsmState {
     Winter,
     WinterMild,
@@ -227,6 +243,31 @@ impl From<PlantFsmState> for &'static str {
 }
 
 impl std::fmt::Display for PlantFsmState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name: &'static str = (*self).into();
+        write!(f, "{}", name)
+    }
+}
+
+/// Id of an event, without its parameters
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+pub enum PlantFsmEvent {
+    TemperatureRises,
+    TemperatureDrops,
+    TimeAdvances,
+}
+
+impl From<PlantFsmEvent> for &'static str {
+    fn from(id: PlantFsmEvent) -> Self {
+        match id {
+            PlantFsmEvent::TemperatureRises => "TemperatureRises",
+            PlantFsmEvent::TemperatureDrops => "TemperatureDrops",
+            PlantFsmEvent::TimeAdvances => "TimeAdvances",
+        }
+    }
+}
+
+impl std::fmt::Display for PlantFsmEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name: &'static str = (*self).into();
         write!(f, "{}", name)
@@ -712,7 +753,7 @@ where
         params: <A as IPlantFsmEventParams>::TemperatureRisesParams,
     ) -> PlantFsmEventOutcome {
         self.0
-            .run_event_loop(PlantFsmEvent::TemperatureRises(params))
+            .run_event_loop(PlantFsmTrigger::TemperatureRises(params))
     }
 
     /// Triggers a `TemperatureDrops` event
@@ -721,7 +762,7 @@ where
         params: <A as IPlantFsmEventParams>::TemperatureDropsParams,
     ) -> PlantFsmEventOutcome {
         self.0
-            .run_event_loop(PlantFsmEvent::TemperatureDrops(params))
+            .run_event_loop(PlantFsmTrigger::TemperatureDrops(params))
     }
 
     /// Triggers a `TimeAdvances` event
@@ -729,30 +770,26 @@ where
         &mut self,
         params: <A as IPlantFsmEventParams>::TimeAdvancesParams,
     ) -> PlantFsmEventOutcome {
-        self.0.run_event_loop(PlantFsmEvent::TimeAdvances(params))
+        self.0.run_event_loop(PlantFsmTrigger::TimeAdvances(params))
     }
 }
 
 // ======================= Internals =======================
 
-enum PlantFsmEvent<T: IPlantFsmActions> {
+// An event with its parameters. Named apart from the public `PlantFsmEvent`, its id.
+enum PlantFsmTrigger<T: IPlantFsmActions> {
     TemperatureRises(T::TemperatureRisesParams),
     TemperatureDrops(T::TemperatureDropsParams),
     TimeAdvances(T::TimeAdvancesParams),
 }
 
-impl<A> std::fmt::Display for PlantFsmEvent<A>
-where
-    A: IPlantFsmActions,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = match self {
-            PlantFsmEvent::TemperatureRises(_) => "TemperatureRises",
-            PlantFsmEvent::TemperatureDrops(_) => "TemperatureDrops",
-            PlantFsmEvent::TimeAdvances(_) => "TimeAdvances",
-        };
-
-        write!(f, "{}", name)
+impl<A: IPlantFsmActions> PlantFsmTrigger<A> {
+    fn id(&self) -> PlantFsmEvent {
+        match self {
+            PlantFsmTrigger::TemperatureRises(_) => PlantFsmEvent::TemperatureRises,
+            PlantFsmTrigger::TemperatureDrops(_) => PlantFsmEvent::TemperatureDrops,
+            PlantFsmTrigger::TimeAdvances(_) => PlantFsmEvent::TimeAdvances,
+        }
     }
 }
 
@@ -762,7 +799,7 @@ enum PlantFsmQueued<A: IPlantFsmActions> {
     // The active state has been entered, its direct transitions are due
     Completion,
     // A deferred event
-    Event(PlantFsmEvent<A>),
+    Event(PlantFsmTrigger<A>),
 }
 
 // A region is either in one of its states or has reached its final state. The machine is the
@@ -828,7 +865,7 @@ where
 
     // Processes the event, then the events deferred before it, taken one at a time. Returns the
     // outcome of `event` itself.
-    fn run_event_loop(&mut self, event: PlantFsmEvent<A>) -> PlantFsmEventOutcome {
+    fn run_event_loop(&mut self, event: PlantFsmTrigger<A>) -> PlantFsmEventOutcome {
         self.complete();
         let deferred = self.events.len();
         let outcome = self.process_event(event);
@@ -842,28 +879,37 @@ where
         outcome
     }
 
-    fn process_event(&mut self, event: PlantFsmEvent<A>) -> PlantFsmEventOutcome {
+    fn process_event(&mut self, event: PlantFsmTrigger<A>) -> PlantFsmEventOutcome {
         let Some(event) = self.try_defer_event(event) else {
             return PlantFsmEventOutcome::Deferred;
         };
-        let (from, event_name) = (self.current(), event.to_string());
-        let outcome = self.transition(event);
-        if outcome == PlantFsmTransitionOutcome::Changed {
-            debug!("PlantFsm: {} -[{}]-> {}", from, event_name, self.current());
-            self.complete();
-        }
-        match outcome {
-            PlantFsmTransitionOutcome::Unhandled => PlantFsmEventOutcome::Discarded,
-            _ => PlantFsmEventOutcome::Handled,
+        let (from, id) = (self.active(), event.id());
+        match self.transition(event) {
+            PlantFsmTransitionOutcome::Unhandled => {
+                self.actions.on_discarded(from, id);
+                PlantFsmEventOutcome::Discarded
+            }
+            PlantFsmTransitionOutcome::Internal => {
+                debug!("PlantFsm: {} -[{}]-> {}", from, id, from);
+                self.actions.on_transition(from, from, Some(id));
+                PlantFsmEventOutcome::Handled
+            }
+            PlantFsmTransitionOutcome::Changed | PlantFsmTransitionOutcome::Ended => {
+                let to = self.active();
+                debug!("PlantFsm: {} -[{}]-> {}", from, id, to);
+                self.actions.on_transition(from, to, Some(id));
+                self.complete();
+                PlantFsmEventOutcome::Handled
+            }
         }
     }
 
-    fn try_defer_event(&mut self, event: PlantFsmEvent<A>) -> Option<PlantFsmEvent<A>> {
+    fn try_defer_event(&mut self, event: PlantFsmTrigger<A>) -> Option<PlantFsmTrigger<A>> {
         let PlantFsmRegion::Active(state) = &self.state else {
             return Some(event);
         };
         if Self::defer_event(state, &event) {
-            debug!("PlantFsm: deferring event {}", event);
+            debug!("PlantFsm: deferring event {}", event.id());
             self.events.push_back(PlantFsmQueued::Event(event));
             None
         } else {
@@ -871,7 +917,7 @@ where
         }
     }
 
-    fn defer_event(state: &PlantFsmStates<A>, event: &PlantFsmEvent<A>) -> bool {
+    fn defer_event(state: &PlantFsmStates<A>, event: &PlantFsmTrigger<A>) -> bool {
         matches!(
             (state, event),
             (
@@ -879,7 +925,7 @@ where
                     substate: WinterStates::ArcticBlast(_),
                     ..
                 }),
-                PlantFsmEvent::TemperatureRises(_)
+                PlantFsmTrigger::TemperatureRises(_)
             )
         )
     }
@@ -893,10 +939,10 @@ where
     // 4. commit: replace the exited part with the target built by `new` and owe its completion,
     // 5. entry actions.
     #[allow(unused_variables)]
-    fn transition(&mut self, event: PlantFsmEvent<A>) -> PlantFsmTransitionOutcome {
-        use PlantFsmEvent as E;
+    fn transition(&mut self, event: PlantFsmTrigger<A>) -> PlantFsmTransitionOutcome {
         use PlantFsmStates as S;
         use PlantFsmTransitionOutcome as O;
+        use PlantFsmTrigger as E;
         let PlantFsmRegion::Active(state) = &mut self.state else {
             return O::Unhandled;
         };
@@ -1074,9 +1120,11 @@ where
     // state, one after another. The completion is removed once none is taken.
     fn complete(&mut self) {
         while matches!(self.events.front(), Some(PlantFsmQueued::Completion)) {
-            let from = self.current();
+            let from = self.active();
             if self.direct_transition() {
-                debug!("PlantFsm: {} -[direct]-> {}", from, self.current());
+                let to = self.active();
+                debug!("PlantFsm: {} -[direct]-> {}", from, to);
+                self.actions.on_transition(from, to, None);
             } else {
                 self.events.pop_front();
             }
@@ -1113,11 +1161,12 @@ where
         }
     }
 
-    // Name of the active state for logging
-    fn current(&self) -> String {
+    // Id of the innermost active state, for the hooks and logging. The diagram has no final
+    // state, so there always is one.
+    fn active(&self) -> PlantFsmState {
         match &self.state {
-            PlantFsmRegion::Active(state) => state.id().to_string(),
-            PlantFsmRegion::Final(_) => "[*]".to_string(),
+            PlantFsmRegion::Active(state) => state.id(),
+            PlantFsmRegion::Final(never) => match *never {},
         }
     }
 }
@@ -1128,8 +1177,9 @@ mod test {
 
     use super::{
         Autumn, AutumnCrisp, AutumnStates, IPlantFsmActions, IPlantFsmData, IPlantFsmEventParams,
-        NoEventData, PlantFsmState, PlantFsmStates, Spring, SpringBrisk, SpringStates, Summer,
-        SummerBalmy, SummerScorching, SummerStates, Winter, WinterFreezing, WinterStates,
+        NoEventData, PlantFsmEvent, PlantFsmState, PlantFsmStates, Spring, SpringBrisk,
+        SpringStates, Summer, SummerBalmy, SummerScorching, SummerStates, Winter, WinterFreezing,
+        WinterStates,
     };
 
     mock! {
@@ -1406,5 +1456,147 @@ mod test {
                 substate: WinterStates::Freezing(WinterFreezing { data: 0 })
             })
         ));
+    }
+
+    /// A hook call, or an entry action to see the order
+    #[derive(Debug, PartialEq)]
+    enum Call {
+        Transition(PlantFsmState, PlantFsmState, Option<PlantFsmEvent>),
+        Discarded(PlantFsmState, PlantFsmEvent),
+        StartHeatWave,
+    }
+
+    /// Records the hook calls. Guards return the fields, actions do nothing else.
+    #[derive(Default)]
+    struct Recorder {
+        calls: Vec<Call>,
+        enough_time_passed: bool,
+        very_cold_weather: bool,
+    }
+
+    impl IPlantFsmEventParams for Recorder {
+        super::event_params! {}
+    }
+    impl IPlantFsmData for Recorder {
+        super::data_types! {}
+    }
+    impl AsRef<()> for Recorder {
+        fn as_ref(&self) -> &() {
+            &()
+        }
+    }
+    impl IPlantFsmActions for Recorder {
+        fn start_blooming(&mut self, _: &mut (), _: ()) {}
+        fn ripen_fruit(&mut self, _: &mut (), _: ()) {}
+        fn drop_petals(&mut self, _: &mut (), _: ()) {}
+        fn spontaneous_combustion(&mut self, _: &mut (), _: &mut (), _: ()) {}
+        fn start_blizzard(&mut self, _: &mut (), _: &mut ()) {}
+        fn start_heat_wave(&mut self, _: &mut (), _: &mut ()) {
+            self.calls.push(Call::StartHeatWave);
+        }
+        fn winter_is_coming(&mut self, _: &mut ()) {}
+        fn end_heat_wave(&mut self, _: &mut (), _: &mut ()) {}
+        fn enough_time_passed(&self, _: &()) -> bool {
+            self.enough_time_passed
+        }
+        fn has_very_cold_weather(&self, _: &(), _: &()) -> bool {
+            self.very_cold_weather
+        }
+        fn on_transition(
+            &mut self,
+            from: PlantFsmState,
+            to: PlantFsmState,
+            event: Option<PlantFsmEvent>,
+        ) {
+            self.calls.push(Call::Transition(from, to, event));
+        }
+        fn on_discarded(&mut self, state: PlantFsmState, event: PlantFsmEvent) {
+            self.calls.push(Call::Discarded(state, event));
+        }
+    }
+
+    // The ids key a map, e.g. for a metric per state or event that a hook counts
+    const _: () = {
+        const fn assert_map_key<T: std::hash::Hash + Eq + Copy>() {}
+        assert_map_key::<PlantFsmState>();
+        assert_map_key::<PlantFsmEvent>();
+    };
+
+    fn take_calls(fsm: &mut super::PlantFsm<Recorder>) -> Vec<Call> {
+        std::mem::take(&mut fsm.0.actions.calls)
+    }
+
+    #[test]
+    fn hooks_report_transitions_after_entry_and_discarded_events() {
+        use Call::{Discarded, StartHeatWave, Transition};
+        use PlantFsmEvent::{TemperatureDrops, TemperatureRises, TimeAdvances};
+        use PlantFsmState::*;
+        let mut fsm = super::start_default(Recorder::default());
+        assert_eq!(take_calls(&mut fsm), []);
+
+        // Between substates, the innermost states are reported
+        fsm.temperature_rises(());
+        // Guard false
+        fsm.time_advances(());
+        // No transition for the event
+        fsm.temperature_rises(());
+        assert_eq!(
+            take_calls(&mut fsm),
+            [
+                Transition(WinterFreezing, WinterMild, Some(TemperatureRises)),
+                Discarded(WinterMild, TimeAdvances),
+                Discarded(WinterMild, TemperatureRises),
+            ]
+        );
+
+        fsm.0.actions.enough_time_passed = true;
+        fsm.time_advances(());
+        fsm.time_advances(());
+        fsm.temperature_rises(());
+        // Internal transition: the state stays
+        fsm.temperature_rises(());
+        fsm.temperature_drops(());
+        assert_eq!(
+            take_calls(&mut fsm),
+            [
+                Transition(WinterMild, SpringBrisk, Some(TimeAdvances)),
+                Transition(SpringBrisk, SummerBalmy, Some(TimeAdvances)),
+                // after the entry action of the target
+                StartHeatWave,
+                Transition(SummerBalmy, SummerScorching, Some(TemperatureRises)),
+                Transition(SummerScorching, SummerScorching, Some(TemperatureRises)),
+                Transition(SummerScorching, SummerBalmy, Some(TemperatureDrops)),
+            ]
+        );
+    }
+
+    #[test]
+    fn hooks_report_direct_transitions_and_deferred_events_once_processed() {
+        use Call::Transition;
+        use PlantFsmEvent::{TemperatureRises, TimeAdvances};
+        use PlantFsmState::*;
+        let mut fsm = super::start_default(Recorder {
+            very_cold_weather: true,
+            enough_time_passed: true,
+            ..Default::default()
+        });
+        // Direct transition on start
+        assert_eq!(
+            take_calls(&mut fsm),
+            [Transition(WinterFreezing, WinterArcticBlast, None)]
+        );
+
+        // Deferred: no hook yet
+        fsm.temperature_rises(());
+        assert_eq!(take_calls(&mut fsm), []);
+
+        fsm.time_advances(());
+        assert_eq!(
+            take_calls(&mut fsm),
+            [
+                Transition(WinterArcticBlast, SpringBrisk, Some(TimeAdvances)),
+                Transition(SpringBrisk, SpringTemperate, Some(TemperatureRises)),
+            ]
+        );
     }
 }

@@ -1,11 +1,18 @@
 use itertools::Itertools;
 
-use crate::fsm::{Event, UmlFsm};
+use crate::fsm::{Event, Transition, UmlFsm};
 
 pub fn events(fsm: &UmlFsm) -> impl Iterator<Item = &Event> {
     fsm.transitions()
         .filter_map(|t| t.event().copied())
         .unique()
+}
+
+/// Whether the diagram has a top-level final state. The builder moves the final states of
+/// substates onto their composite's completion transitions, so every final state left is one.
+pub fn can_end(fsm: &UmlFsm) -> bool {
+    fsm.transitions()
+        .any(|transition| matches!(transition, Transition::Final { .. }))
 }
 
 #[cfg(test)]

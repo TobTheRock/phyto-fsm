@@ -17,4 +17,9 @@ pub enum Error {
          state or change the naming template."
     )]
     GeneratedNameClash { name: String },
+    #[error(
+        "The action or guard `{name}` is named like a hook of the actions trait. Rename the action \
+         or guard."
+    )]
+    HookNameClash { name: String },
 }

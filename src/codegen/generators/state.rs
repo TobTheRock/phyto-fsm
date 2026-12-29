@@ -17,7 +17,7 @@ pub fn generate_state_id_enum(ctx: &GenerationContext) -> proc_macro2::TokenStre
     });
 
     quote::quote! {
-        #[derive(Copy, Clone, PartialEq, Eq, Debug)]
+        #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
         pub enum #state_id_enum {
             #(#variants)*
         }

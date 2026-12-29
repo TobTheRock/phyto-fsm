@@ -33,11 +33,13 @@ pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCo
         asyncness: Asyncness(options.async_actions),
     };
 
+    generators::check_hook_names(&ctx)?;
+
     let event_params_trait = generators::generate_event_params_trait(&ctx);
     let data_trait = generators::generate_data_trait(&ctx);
     let action_trait = generators::generate_action_trait(&ctx);
     let event_enum = generators::generate_event_enum(&ctx);
-    let event_enum_display = generators::generate_event_enum_display(&ctx);
+    let event_id_enum = generators::generate_event_id_enum(&ctx);
     let state_id_enum = generators::generate_state_id_enum(&ctx);
     let states_enums = generators::generate_states_enums(&ctx);
     let transitions = generators::generate_transitions(&ctx);
@@ -52,10 +54,10 @@ pub fn generate(fsm: fsm::UmlFsm, options: Options) -> error::Result<GeneratedCo
             #data_trait
             #action_trait
             #state_id_enum
+            #event_id_enum
             #states_enums
             #fsm
             #event_enum
-            #event_enum_display
             #transitions
         }
     })
@@ -185,6 +187,49 @@ mod tests {
             matches!(error, crate::error::Error::GeneratedNameClash { .. }),
             "{error:?}"
         );
+    }
+
+    /// `[*] --> A`, `A --> B` with `action`, and `B --> [*]` if `ends`
+    fn fsm_with_action(action: &str, ends: bool) -> crate::fsm::UmlFsm {
+        use crate::fsm::{TransitionParameters, UmlFsmBuilder};
+        let mut builder = UmlFsmBuilder::new("Machine");
+        builder.add_transition(TransitionParameters::Enter { target: "A" });
+        builder.add_transition(TransitionParameters::Direct {
+            source: "A",
+            target: "B",
+            action: Some(action.into()),
+            guard: None,
+        });
+        if ends {
+            builder.add_transition(TransitionParameters::Final {
+                source: "B",
+                event: None,
+                action: None,
+                guard: None,
+            });
+        }
+        builder.build().unwrap()
+    }
+
+    #[test]
+    fn action_named_like_a_hook_is_rejected() {
+        for (action, ends) in [
+            ("OnTransition", false),
+            ("OnDiscarded", false),
+            ("OnEnd", true),
+        ] {
+            let error =
+                super::generate(fsm_with_action(action, ends), Options::default()).unwrap_err();
+            assert!(
+                matches!(error, crate::error::Error::HookNameClash { .. }),
+                "{action}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn action_named_on_end_is_accepted_without_a_final_state() {
+        assert!(super::generate(fsm_with_action("OnEnd", false), Options::default()).is_ok());
     }
 
     #[test]
