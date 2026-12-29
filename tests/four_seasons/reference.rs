@@ -205,7 +205,7 @@ pub enum PlantFsmEventOutcome {
     /// machine has ended
     Discarded,
 }
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum PlantFsmState {
     Winter,
     WinterMild,
@@ -250,7 +250,7 @@ impl std::fmt::Display for PlantFsmState {
 }
 
 /// Id of an event, without its parameters
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum PlantFsmEvent {
     TemperatureRises,
     TemperatureDrops,
@@ -1509,6 +1509,21 @@ mod test {
         fn on_discarded(&mut self, state: PlantFsmState, event: PlantFsmEvent) {
             self.calls.push(Call::Discarded(state, event));
         }
+    }
+
+    /// The hooks count per state and per event, e.g. for a metric
+    #[test]
+    fn ids_are_map_keys() {
+        use std::collections::HashMap;
+        let mut entered = HashMap::<PlantFsmState, u32>::new();
+        let mut handled = HashMap::<PlantFsmEvent, u32>::new();
+
+        *entered.entry(PlantFsmState::SpringBrisk).or_default() += 1;
+        *entered.entry(PlantFsmState::SpringBrisk).or_default() += 1;
+        *handled.entry(PlantFsmEvent::TimeAdvances).or_default() += 1;
+
+        assert_eq!(entered[&PlantFsmState::SpringBrisk], 2);
+        assert_eq!(handled[&PlantFsmEvent::TimeAdvances], 1);
     }
 
     fn take_calls(fsm: &mut super::PlantFsm<Recorder>) -> Vec<Call> {

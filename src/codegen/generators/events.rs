@@ -46,7 +46,7 @@ pub fn generate_event_id_enum(ctx: &GenerationContext) -> proc_macro2::TokenStre
 
     quote::quote! {
         #[doc = "Id of an event, without its parameters"]
-        #[derive(Copy, Clone, PartialEq, Eq, Debug)]
+        #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
         pub enum #event_id_enum {
             #(#variants)*
         }

@@ -85,7 +85,7 @@ pub enum DoorEventOutcome {
 pub type NoEventData = ();
 
 /// Id of the innermost active state
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DoorState {
     Closed,
     OpenSwinging,
@@ -104,7 +104,7 @@ impl std::fmt::Display for DoorState {
 }
 
 /// Id of an event, without its parameters
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DoorEvent {
     Lock,
     Push,
