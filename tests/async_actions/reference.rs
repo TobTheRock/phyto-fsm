@@ -55,6 +55,19 @@ pub trait IDoorActions: IDoorEventParams + IDoorData + AsRef<<Self as IDoorData>
         open_data: &Self::OpenData,
         open_swinging_data: &Self::OpenSwingingData,
     ) -> bool;
+
+    /// Hook called after each external transition, once the entry actions ran. `from` and `to`
+    /// are the innermost active states, `event` is `None` for a direct transition. Not called for
+    /// internal transitions. Does nothing by default.
+    ///
+    /// Synchronous, unlike the actions. If an event's future is dropped after the commit, the
+    /// call is skipped.
+    #[allow(unused_variables)]
+    fn on_transition(&mut self, from: DoorState, to: DoorState, event: Option<DoorEvent>) {}
+    /// Hook called for each discarded event: no transition for it in the active state, or every
+    /// guard was false. `state` is the innermost active state. Does nothing by default.
+    #[allow(unused_variables)]
+    fn on_discarded(&mut self, state: DoorState, event: DoorEvent) {}
 }
 
 /// What happened to an event
@@ -85,6 +98,25 @@ impl std::fmt::Display for DoorState {
             DoorState::Closed => "Closed",
             DoorState::OpenSwinging => "Open::Swinging",
             DoorState::OpenResting => "Open::Resting",
+        };
+        write!(f, "{}", name)
+    }
+}
+
+/// Id of an event, without its parameters
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoorEvent {
+    Lock,
+    Push,
+    Pull,
+}
+
+impl std::fmt::Display for DoorEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            DoorEvent::Lock => "Lock",
+            DoorEvent::Push => "Push",
+            DoorEvent::Pull => "Pull",
         };
         write!(f, "{}", name)
     }
@@ -263,36 +295,36 @@ pub fn context<A: IDoorActions>(fsm: &Door<A>) -> &A::Context {
 impl<A: IDoorActions> Door<A> {
     /// Triggers a `Lock` event
     pub async fn lock(&mut self, params: <A as IDoorEventParams>::LockParams) -> DoorEventOutcome {
-        self.0.run_event_loop(DoorEvent::Lock(params)).await
+        self.0.run_event_loop(DoorTrigger::Lock(params)).await
     }
 
     /// Triggers a `Push` event
     pub async fn push(&mut self, params: <A as IDoorEventParams>::PushParams) -> DoorEventOutcome {
-        self.0.run_event_loop(DoorEvent::Push(params)).await
+        self.0.run_event_loop(DoorTrigger::Push(params)).await
     }
 
     /// Triggers a `Pull` event
     pub async fn pull(&mut self, params: <A as IDoorEventParams>::PullParams) -> DoorEventOutcome {
-        self.0.run_event_loop(DoorEvent::Pull(params)).await
+        self.0.run_event_loop(DoorTrigger::Pull(params)).await
     }
 }
 
 // ======================= Internals =======================
 
-enum DoorEvent<T: IDoorActions> {
+// An event with its parameters. Named apart from the public `DoorEvent`, its id.
+enum DoorTrigger<T: IDoorActions> {
     Lock(T::LockParams),
     Push(T::PushParams),
     Pull(T::PullParams),
 }
 
-impl<A: IDoorActions> std::fmt::Display for DoorEvent<A> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = match self {
-            DoorEvent::Lock(_) => "Lock",
-            DoorEvent::Push(_) => "Push",
-            DoorEvent::Pull(_) => "Pull",
-        };
-        write!(f, "{}", name)
+impl<A: IDoorActions> DoorTrigger<A> {
+    fn id(&self) -> DoorEvent {
+        match self {
+            DoorTrigger::Lock(_) => DoorEvent::Lock,
+            DoorTrigger::Push(_) => DoorEvent::Push,
+            DoorTrigger::Pull(_) => DoorEvent::Pull,
+        }
     }
 }
 
@@ -302,7 +334,7 @@ enum DoorQueued<A: IDoorActions> {
     // The active state has been entered, its direct transitions are due
     Completion,
     // A deferred event
-    Event(DoorEvent<A>),
+    Event(DoorTrigger<A>),
 }
 
 // A region is either in one of its states or has reached its final state. With the state changed
@@ -364,7 +396,7 @@ impl<A: IDoorActions> DoorInner<A> {
     // Completes a commit whose future was dropped, processes the event, then the events deferred
     // before it, taken one at a time so a dropped future only loses the event being processed.
     // Returns the outcome of `event` itself.
-    async fn run_event_loop(&mut self, event: DoorEvent<A>) -> DoorEventOutcome {
+    async fn run_event_loop(&mut self, event: DoorTrigger<A>) -> DoorEventOutcome {
         self.complete().await;
         let deferred = self.events.len();
         let outcome = self.process_event(event).await;
@@ -378,28 +410,33 @@ impl<A: IDoorActions> DoorInner<A> {
         outcome
     }
 
-    async fn process_event(&mut self, event: DoorEvent<A>) -> DoorEventOutcome {
+    async fn process_event(&mut self, event: DoorTrigger<A>) -> DoorEventOutcome {
         let Some(event) = self.try_defer_event(event) else {
             return DoorEventOutcome::Deferred;
         };
-        let (from, event_name) = (self.current(), event.to_string());
-        let outcome = self.transition(event).await;
-        if outcome == DoorTransitionOutcome::Changed {
-            debug!("Door: {} -[{}]-> {}", from, event_name, self.current());
-            self.complete().await;
-        }
-        match outcome {
-            DoorTransitionOutcome::Unhandled => DoorEventOutcome::Discarded,
-            _ => DoorEventOutcome::Handled,
+        let (from, id) = (self.active(), event.id());
+        match self.transition(event).await {
+            DoorTransitionOutcome::Unhandled => {
+                self.actions.on_discarded(from, id);
+                DoorEventOutcome::Discarded
+            }
+            DoorTransitionOutcome::Internal => DoorEventOutcome::Handled,
+            DoorTransitionOutcome::Changed | DoorTransitionOutcome::Ended => {
+                let to = self.active();
+                debug!("Door: {} -[{}]-> {}", from, id, to);
+                self.actions.on_transition(from, to, Some(id));
+                self.complete().await;
+                DoorEventOutcome::Handled
+            }
         }
     }
 
-    fn try_defer_event(&mut self, event: DoorEvent<A>) -> Option<DoorEvent<A>> {
+    fn try_defer_event(&mut self, event: DoorTrigger<A>) -> Option<DoorTrigger<A>> {
         let DoorRegion::Active(state) = &self.state else {
             return Some(event);
         };
         if Self::defer_event(state, &event) {
-            debug!("Door: deferring event {}", event);
+            debug!("Door: deferring event {}", event.id());
             self.events.push_back(DoorQueued::Event(event));
             None
         } else {
@@ -407,8 +444,8 @@ impl<A: IDoorActions> DoorInner<A> {
         }
     }
 
-    fn defer_event(state: &DoorStates<A>, event: &DoorEvent<A>) -> bool {
-        matches!((state, event), (DoorStates::Open(_), DoorEvent::Lock(_)))
+    fn defer_event(state: &DoorStates<A>, event: &DoorTrigger<A>) -> bool {
+        matches!((state, event), (DoorStates::Open(_), DoorTrigger::Lock(_)))
     }
 
     // Transitions based on an event, on the state in place. Arm order as in the sync reference.
@@ -419,10 +456,10 @@ impl<A: IDoorActions> DoorInner<A> {
     // A future dropped before the commit leaves the source state, after it the target state with
     // its completion still queued.
     #[allow(unused_variables)]
-    async fn transition(&mut self, event: DoorEvent<A>) -> DoorTransitionOutcome {
-        use DoorEvent as E;
+    async fn transition(&mut self, event: DoorTrigger<A>) -> DoorTransitionOutcome {
         use DoorStates as S;
         use DoorTransitionOutcome as O;
+        use DoorTrigger as E;
         let DoorRegion::Active(state) = &mut self.state else {
             return O::Unhandled;
         };
@@ -463,9 +500,11 @@ impl<A: IDoorActions> DoorInner<A> {
     // dropped before that leaves it for the next event.
     async fn complete(&mut self) {
         while matches!(self.events.front(), Some(DoorQueued::Completion)) {
-            let from = self.current();
+            let from = self.active();
             if self.direct_transition().await {
-                debug!("Door: {} -[direct]-> {}", from, self.current());
+                let to = self.active();
+                debug!("Door: {} -[direct]-> {}", from, to);
+                self.actions.on_transition(from, to, None);
             } else {
                 self.events.pop_front();
             }
@@ -499,11 +538,12 @@ impl<A: IDoorActions> DoorInner<A> {
         }
     }
 
-    // Name of the active state for logging
-    fn current(&self) -> String {
+    // Id of the innermost active state, for the hooks and logging. The diagram has no final
+    // state, so there always is one.
+    fn active(&self) -> DoorState {
         match &self.state {
-            DoorRegion::Active(state) => state.id().to_string(),
-            DoorRegion::Final(_) => "[*]".to_string(),
+            DoorRegion::Active(state) => state.id(),
+            DoorRegion::Final(never) => match *never {},
         }
     }
 }
@@ -543,6 +583,7 @@ mod test {
     #[derive(Default)]
     struct Recorder {
         calls: Vec<&'static str>,
+        hooks: Vec<String>,
         unlocked: bool,
         stopped: bool,
     }
@@ -593,6 +634,13 @@ mod test {
         async fn has_stopped(&self, _: &u32, _: &()) -> bool {
             yield_now().await;
             self.stopped
+        }
+        fn on_transition(&mut self, from: DoorState, to: DoorState, event: Option<DoorEvent>) {
+            let event = event.map_or("direct".to_string(), |event| event.to_string());
+            self.hooks.push(format!("{from} -[{event}]-> {to}"));
+        }
+        fn on_discarded(&mut self, state: DoorState, event: DoorEvent) {
+            self.hooks.push(format!("{state}: {event} discarded"));
         }
     }
 
@@ -735,6 +783,32 @@ mod test {
         block_on(fsm.push(()));
 
         assert_eq!(id(&fsm), DoorState::OpenResting);
+    }
+
+    #[test]
+    fn hooks_are_called_from_the_async_event_loop() {
+        let mut fsm = started(false, true);
+        block_on(fsm.push(()));
+        fsm.0.actions.unlocked = true;
+        block_on(fsm.push(()));
+
+        assert_eq!(
+            fsm.0.actions.hooks,
+            [
+                "Closed: Push discarded",
+                "Closed -[Push]-> Open::Swinging",
+                "Open::Swinging -[direct]-> Open::Resting",
+            ]
+        );
+    }
+
+    #[test]
+    fn transition_hook_is_skipped_when_the_future_is_dropped_after_the_commit() {
+        // dropped in `start_timer`, after the commit
+        let fsm = push_dropped_after(3);
+
+        assert_eq!(id(&fsm), DoorState::OpenSwinging);
+        assert!(fsm.0.actions.hooks.is_empty());
     }
 
     #[test]
