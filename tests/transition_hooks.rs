@@ -85,20 +85,12 @@ mod direct {
         }
     }
 
-    /// A metric per state and per event, as the hooks would count them
-    #[test]
-    fn ids_are_map_keys() {
-        use std::collections::HashMap;
-        let mut entered = HashMap::<State, u32>::new();
-        let mut handled = HashMap::<Event, u32>::new();
-
-        *entered.entry(State::StateB).or_default() += 1;
-        *entered.entry(State::StateB).or_default() += 1;
-        *handled.entry(Event::GoToA).or_default() += 1;
-
-        assert_eq!(entered[&State::StateB], 2);
-        assert_eq!(handled[&Event::GoToA], 1);
-    }
+    // The ids key a map, e.g. for a metric per state or event that a hook counts
+    const _: () = {
+        const fn assert_map_key<T: std::hash::Hash + Eq + Copy>() {}
+        assert_map_key::<State>();
+        assert_map_key::<Event>();
+    };
 
     #[test]
     fn hooks_report_direct_transitions_and_discarded_events() {

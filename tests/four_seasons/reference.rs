@@ -1514,20 +1514,12 @@ mod test {
         }
     }
 
-    /// The hooks count per state and per event, e.g. for a metric
-    #[test]
-    fn ids_are_map_keys() {
-        use std::collections::HashMap;
-        let mut entered = HashMap::<PlantFsmState, u32>::new();
-        let mut handled = HashMap::<PlantFsmEvent, u32>::new();
-
-        *entered.entry(PlantFsmState::SpringBrisk).or_default() += 1;
-        *entered.entry(PlantFsmState::SpringBrisk).or_default() += 1;
-        *handled.entry(PlantFsmEvent::TimeAdvances).or_default() += 1;
-
-        assert_eq!(entered[&PlantFsmState::SpringBrisk], 2);
-        assert_eq!(handled[&PlantFsmEvent::TimeAdvances], 1);
-    }
+    // The ids key a map, e.g. for a metric per state or event that a hook counts
+    const _: () = {
+        const fn assert_map_key<T: std::hash::Hash + Eq + Copy>() {}
+        assert_map_key::<PlantFsmState>();
+        assert_map_key::<PlantFsmEvent>();
+    };
 
     fn take_calls(fsm: &mut super::PlantFsm<Recorder>) -> Vec<Call> {
         std::mem::take(&mut fsm.0.actions.calls)
