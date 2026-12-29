@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use crate::error::Result;
 use crate::fsm::{Event, StateId, TransitionParameters, UmlFsm, UmlFsmBuilder};
 
@@ -132,7 +134,7 @@ fn add_transitions(builder: &mut UmlFsmBuilder, elements: &plantuml::StateElemen
     for transition in &elements.transitions {
         let label = transition
             .description
-            .map(uml::TransitionLabel::try_from)
+            .map(uml::TransitionLabel::from_str)
             .transpose()?;
         let (events, action, guard) = match label {
             Some(label) => (label.events, label.action, label.guard),
@@ -163,7 +165,7 @@ fn add_transitions(builder: &mut UmlFsmBuilder, elements: &plantuml::StateElemen
     for exit in &elements.exit_transitions {
         let label = exit
             .description
-            .map(uml::TransitionLabel::try_from)
+            .map(uml::TransitionLabel::from_str)
             .transpose()?;
         let (events, action, guard) = match label {
             Some(label) => (label.events, label.action, label.guard),
@@ -185,7 +187,7 @@ fn add_transitions(builder: &mut UmlFsmBuilder, elements: &plantuml::StateElemen
 /// Applies a state description — entry/exit action, deferred event or internal transition — to the
 /// builder. Unrecognised descriptions are skipped.
 fn add_state_description(builder: &mut UmlFsmBuilder, desc: &plantuml::StateDescription) {
-    match uml::StateDescription::try_from(desc.description) {
+    match uml::StateDescription::from_str(desc.description) {
         Ok(uml::StateDescription::Entry(action)) => {
             builder.add_enter_action(desc.name, action);
         }

@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use pest::Parser;
 use pest_derive::Parser;
 
@@ -29,9 +31,9 @@ pub enum StateDescription {
     DeferEvent(Event),
 }
 
-impl TryFrom<&str> for TransitionLabel {
-    type Error = crate::error::Error;
-    fn try_from(value: &str) -> Result<Self> {
+impl FromStr for TransitionLabel {
+    type Err = crate::error::Error;
+    fn from_str(value: &str) -> Result<Self> {
         parse_transition_description(value)
     }
 }
@@ -57,9 +59,9 @@ fn parse_transition_description(input: &str) -> Result<TransitionLabel> {
     Ok(label)
 }
 
-impl TryFrom<&str> for StateDescription {
-    type Error = crate::error::Error;
-    fn try_from(value: &str) -> Result<Self> {
+impl FromStr for StateDescription {
+    type Err = crate::error::Error;
+    fn from_str(value: &str) -> Result<Self> {
         parse_state_description(value)
     }
 }
@@ -149,18 +151,20 @@ fn parse_defer_event(pair: pest::iterators::Pair<Rule>) -> Result<StateDescripti
 
 #[cfg(test)]
 mod test {
+    use std::str::FromStr;
+
     use super::{StateDescription, TransitionLabel};
 
     #[test]
     fn parse_event_only() {
-        let desc = TransitionLabel::try_from("   someEvent   ").unwrap();
+        let desc = TransitionLabel::from_str("   someEvent   ").unwrap();
         assert_eq!(desc.events, vec!["someEvent".to_owned().into()]);
         assert_eq!(desc.action, None);
     }
 
     #[test]
     fn parse_event_list() {
-        let desc = TransitionLabel::try_from(" EventA , EventB ,EventC ").unwrap();
+        let desc = TransitionLabel::from_str(" EventA , EventB ,EventC ").unwrap();
         assert_eq!(
             desc.events,
             vec![
@@ -175,20 +179,20 @@ mod test {
 
     #[test]
     fn parse_event_and_action() {
-        let desc = TransitionLabel::try_from("   someEvent    / someAction").unwrap();
+        let desc = TransitionLabel::from_str("   someEvent    / someAction").unwrap();
         assert_eq!(desc.events, vec!["someEvent".to_owned().into()]);
         assert_eq!(desc.action, Some("someAction".to_owned().into()));
     }
 
     #[test]
     fn parse_invalid_input() {
-        let result = TransitionLabel::try_from("");
+        let result = TransitionLabel::from_str("");
         assert!(result.is_err());
     }
 
     #[test]
     fn parse_direct_transition_action_only() {
-        let desc = TransitionLabel::try_from("/ toStateB").unwrap();
+        let desc = TransitionLabel::from_str("/ toStateB").unwrap();
         assert!(desc.events.is_empty());
         assert_eq!(desc.action, Some("toStateB".to_owned().into()));
         assert_eq!(desc.guard, None);
@@ -196,7 +200,7 @@ mod test {
 
     #[test]
     fn parse_direct_transition_guard_and_action() {
-        let desc = TransitionLabel::try_from("[CanGoToC] / toStateC").unwrap();
+        let desc = TransitionLabel::from_str("[CanGoToC] / toStateC").unwrap();
         assert!(desc.events.is_empty());
         assert_eq!(desc.guard, Some("CanGoToC".to_owned().into()));
         assert_eq!(desc.action, Some("toStateC".to_owned().into()));
@@ -204,7 +208,7 @@ mod test {
 
     #[test]
     fn parse_direct_transition_guard_only() {
-        let desc = TransitionLabel::try_from("[CanGoToD]").unwrap();
+        let desc = TransitionLabel::from_str("[CanGoToD]").unwrap();
         assert!(desc.events.is_empty());
         assert_eq!(desc.guard, Some("CanGoToD".to_owned().into()));
         assert_eq!(desc.action, None);
@@ -212,7 +216,7 @@ mod test {
 
     #[test]
     fn parse_enter_action() {
-        let desc = StateDescription::try_from("entry / DoSomeThing").unwrap();
+        let desc = StateDescription::from_str("entry / DoSomeThing").unwrap();
         assert_eq!(
             desc,
             StateDescription::Entry("DoSomeThing".to_owned().into())
@@ -221,7 +225,7 @@ mod test {
 
     #[test]
     fn parse_enter_action_with_extra_whitespace() {
-        let desc = StateDescription::try_from("   entry   /   DoSomeThing   ").unwrap();
+        let desc = StateDescription::from_str("   entry   /   DoSomeThing   ").unwrap();
         assert_eq!(
             desc,
             StateDescription::Entry("DoSomeThing".to_owned().into())
@@ -230,7 +234,7 @@ mod test {
 
     #[test]
     fn parse_exit_action() {
-        let desc = StateDescription::try_from("exit / DoSomeThing").unwrap();
+        let desc = StateDescription::from_str("exit / DoSomeThing").unwrap();
         assert_eq!(
             desc,
             StateDescription::Exit("DoSomeThing".to_owned().into())
@@ -239,7 +243,7 @@ mod test {
 
     #[test]
     fn parse_exit_action_with_extra_whitespace() {
-        let desc = StateDescription::try_from("   exit   /   DoSomeThing   ").unwrap();
+        let desc = StateDescription::from_str("   exit   /   DoSomeThing   ").unwrap();
         assert_eq!(
             desc,
             StateDescription::Exit("DoSomeThing".to_owned().into())
@@ -248,19 +252,19 @@ mod test {
 
     #[test]
     fn parse_random_text_returns_err() {
-        let result = StateDescription::try_from("some random text");
+        let result = StateDescription::from_str("some random text");
         assert!(result.is_err());
     }
 
     #[test]
     fn parse_empty_string_returns_err() {
-        let result = StateDescription::try_from("");
+        let result = StateDescription::from_str("");
         assert!(result.is_err());
     }
 
     #[test]
     fn parse_internal_transition() {
-        let desc = StateDescription::try_from("SomeEvent [AGuard] / DoSomething").unwrap();
+        let desc = StateDescription::from_str("SomeEvent [AGuard] / DoSomething").unwrap();
         assert_eq!(
             desc,
             StateDescription::InternalTransition(TransitionLabel {
@@ -273,7 +277,7 @@ mod test {
 
     #[test]
     fn parse_event_with_guard() {
-        let desc = TransitionLabel::try_from("ChangeState [AGuard]").unwrap();
+        let desc = TransitionLabel::from_str("ChangeState [AGuard]").unwrap();
         assert_eq!(desc.events, vec!["ChangeState".to_owned().into()]);
         assert_eq!(desc.guard, Some("AGuard".to_owned().into()));
         assert_eq!(desc.action, None);
@@ -281,7 +285,7 @@ mod test {
 
     #[test]
     fn parse_event_with_guard_and_action() {
-        let desc = TransitionLabel::try_from("ChangeState [AGuard] / DoSomething").unwrap();
+        let desc = TransitionLabel::from_str("ChangeState [AGuard] / DoSomething").unwrap();
         assert_eq!(desc.events, vec!["ChangeState".to_owned().into()]);
         assert_eq!(desc.guard, Some("AGuard".to_owned().into()));
         assert_eq!(desc.action, Some("DoSomething".to_owned().into()));
@@ -290,7 +294,7 @@ mod test {
     #[test]
     fn parse_event_with_guard_whitespace() {
         let desc =
-            TransitionLabel::try_from("  ChangeState  [  AGuard  ]  /  DoSomething  ").unwrap();
+            TransitionLabel::from_str("  ChangeState  [  AGuard  ]  /  DoSomething  ").unwrap();
         assert_eq!(desc.events, vec!["ChangeState".to_owned().into()]);
         assert_eq!(desc.guard, Some("AGuard".to_owned().into()));
         assert_eq!(desc.action, Some("DoSomething".to_owned().into()));
@@ -298,7 +302,7 @@ mod test {
 
     #[test]
     fn parse_deferred_event() {
-        let desc = StateDescription::try_from("SomeEvent / defer").unwrap();
+        let desc = StateDescription::from_str("SomeEvent / defer").unwrap();
         assert_eq!(
             desc,
             StateDescription::DeferEvent("SomeEvent".to_owned().into())
@@ -307,7 +311,7 @@ mod test {
 
     #[test]
     fn parse_deferred_event_with_extra_whitespace() {
-        let desc = StateDescription::try_from("  SomeEvent  /  defer  ").unwrap();
+        let desc = StateDescription::from_str("  SomeEvent  /  defer  ").unwrap();
         assert_eq!(
             desc,
             StateDescription::DeferEvent("SomeEvent".to_owned().into())
